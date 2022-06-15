@@ -1,6 +1,6 @@
 #ifndef INTERFACE_SCONE_SENSOR_HEARDER_H
 #define INTERFACE_SCONE_SENSOR_HEARDER_H
-#include "ISensor.h"
+#include <Plot/SceneShape/ISensor.h>
 
 /**
  * @brief 方锥传感器

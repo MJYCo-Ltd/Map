@@ -1,10 +1,10 @@
 #ifndef IMPLNODEABILITY_HPP
 #define IMPLNODEABILITY_HPP
 
-#include <SceneGraph/ISceneNode.h>
+#include <Plot/SceneShape/ICommonSceneNode.h>
 #include <Inner/IOsgSceneNode.h>
 
-#define SET_TRUE_ABILITY_UPDATE(VA) {VA=true;m_pSceneNode->AbilityChanged();}
+#define SET_TRUE_ABILITY_UPDATE(VA) {VA=true;m_pCommonSceneNode->AbilityChanged();}
 
 template <typename T>
 class ImplNodeAbility:public T
@@ -24,13 +24,13 @@ public:
      * @brief 绑定场景节点
      * @param pNode 场景节点
      */
-    void BoundNode(ISceneNode* pNode)
+    void BoundNode(ICommonSceneNode* pNode)
     {
-        if(nullptr != pNode && nullptr == m_pSceneNode)
+        if(nullptr != pNode && nullptr == m_pCommonSceneNode)
         {
-            m_pSceneNode = pNode;
+            m_pCommonSceneNode = pNode;
             m_bNeedInit=true;
-            m_pSceneNode->AbilityChanged();
+            m_pCommonSceneNode->AbilityChanged();
         }
     }
 
@@ -39,7 +39,7 @@ public:
      */
     void AbilityStatusChanged()
     {
-        m_pSceneNode->AbilityChanged();
+        m_pCommonSceneNode->AbilityChanged();
     }
 
     /**
@@ -54,7 +54,7 @@ public:
         }
     }
 protected:
-    ISceneNode* m_pSceneNode{};
+    ICommonSceneNode* m_pCommonSceneNode{};
     bool        m_bNeedInit{false};
 };
 

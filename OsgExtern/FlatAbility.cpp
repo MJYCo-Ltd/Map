@@ -3,20 +3,20 @@
 
 void CFlatAbility::InitAbility()
 {
-    m_pSceneNode->MergeStateSet(FLAT_STATE);
+    m_pCommonSceneNode->MergeStateSet(FLAT_STATE);
 
     m_pHoleMatrix = new osg::Uniform(osg::Uniform::FLOAT_MAT4x2,"inVertex",10);
     m_pHoleNum = new osg::Uniform(osg::Uniform::INT,"polySize");
     m_pHoleNum->set(0);
 
     /// 增加
-    m_pSceneNode->AsOsgSceneNode()->GetOsgNode()->getOrCreateStateSet()->addUniform(m_pHoleMatrix);
-    m_pSceneNode->AsOsgSceneNode()->GetOsgNode()->getOrCreateStateSet()->addUniform(m_pHoleNum);
+    m_pCommonSceneNode->AsOsgSceneNode()->GetOsgNode()->getOrCreateStateSet()->addUniform(m_pHoleMatrix);
+    m_pCommonSceneNode->AsOsgSceneNode()->GetOsgNode()->getOrCreateStateSet()->addUniform(m_pHoleNum);
 }
 
 void CFlatAbility::RemoveAbility()
 {
-    m_pSceneNode->RemoveStateSet(FLAT_STATE);
+    m_pCommonSceneNode->RemoveStateSet(FLAT_STATE);
 }
 
 void CFlatAbility::UpdateAbility()
@@ -56,7 +56,7 @@ int CFlatAbility::AddHole(const FlatArea &flatArea)
         }
     }
 
-    m_pSceneNode->AbilityChanged();
+    m_pCommonSceneNode->AbilityChanged();
     return nIndex;
 }
 
@@ -73,6 +73,6 @@ bool CFlatAbility::RemoveHole(int nIndex)
         m_mapId2Hole.erase(findOne);
     }
 
-    m_pSceneNode->AbilityChanged();
+    m_pCommonSceneNode->AbilityChanged();
     return(true);
 }

@@ -130,11 +130,14 @@ ISceneNode *CMapNodeFactory::FindNodeByID(unsigned int unPickID)
     /// 遍历所有创建的节点
     for(const CanDeleteNode& one : m_allCreateNode)
     {
-        if(one.pSceneNode->CanPick())
+        if(one.pSceneNode->AsCommonSceneNode())
         {
-            if(unPickID == one.pSceneNode->PickID())
+            if(one.pSceneNode->AsCommonSceneNode()->CanPick())
             {
-                return(one.pSceneNode);
+                if(unPickID == one.pSceneNode->AsCommonSceneNode()->PickID())
+                {
+                    return(one.pSceneNode);
+                }
             }
         }
     }

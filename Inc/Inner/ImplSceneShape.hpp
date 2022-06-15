@@ -1,30 +1,30 @@
 #ifndef IMPL_SCENE_SHAPE_H
 #define IMPL_SCENE_SHAPE_H
 #include <osg/Geometry>
-#include <Inner/ImplSceneNode.hpp>
+#include <Inner/ImplCommonSceneNode.hpp>
 
 /**
  *  实现ISceneNode所有的接口
  */
 template <typename T>
-class ImplSceneShape:public ImplSceneNode<T>
+class ImplSceneShape:public ImplCommonSceneNode<T>
 {
 public:
-    CONSTRUCTOR(ImplSceneShape,ImplSceneNode<T>)
+    CONSTRUCTOR(ImplSceneShape,ImplCommonSceneNode<T>)
 
     /**
      * @brief 初始化节点
      */
     void InitNode()
     {
-        ImplSceneNode<T>::m_unStateSet |= POLYGON_OFFSET_STATE;
+        ImplCommonSceneNode<T>::m_unStateSet |= POLYGON_OFFSET_STATE;
 
-        ImplSceneNode<T>::InitNode();
+        ImplCommonSceneNode<T>::InitNode();
         /// 创建显示体
         m_pGeometry = new osg::Geometry;
         m_pGeometry->setDataVariance(osg::Object::DYNAMIC);
 
-        ImplSceneNode<T>::SetOsgNode(m_pGeometry.get());
+        ImplCommonSceneNode<T>::SetOsgNode(m_pGeometry.get());
 
         /// 创建颜色
         m_pColorArray = new osg::Vec4Array;
@@ -57,11 +57,11 @@ protected:
     {
         if(JUDGE_FLOAT_EQUAL(T::m_stColor.fA,1.f))
         {
-            ImplSceneNode<T>::RemoveStateSet(BLEND_STATE);
+            ImplCommonSceneNode<T>::RemoveStateSet(BLEND_STATE);
         }
         else
         {
-            ImplSceneNode<T>::MergeStateSet(BLEND_STATE);
+            ImplCommonSceneNode<T>::MergeStateSet(BLEND_STATE);
         }
         m_pColorArray->at(0).set(T::m_stColor.fR,T::m_stColor.fG,T::m_stColor.fB,T::m_stColor.fA);
     }

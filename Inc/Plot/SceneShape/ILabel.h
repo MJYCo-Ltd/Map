@@ -1,15 +1,15 @@
 #ifndef INTERFACE_SCENE_LABEL_HEARDER_H
 #define INTERFACE_SCENE_LABEL_HEARDER_H
 #include <string>
-#include <SceneGraph/ISceneNode.h>
+#include <Plot/SceneShape/ICommonSceneNode.h>
 
 /**
  * @brief 绘制模型的形状节点
  */
-class ILabel:public ISceneNode
+class ILabel:public ICommonSceneNode
 {
 public:
-    CONSTRUCTOR(ILabel,ISceneNode)
+    CONSTRUCTOR(ILabel,ICommonSceneNode)
 
     /**
      * @brief 设置显示内容

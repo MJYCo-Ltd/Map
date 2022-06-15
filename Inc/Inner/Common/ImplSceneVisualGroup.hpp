@@ -133,8 +133,11 @@ protected:
                 {
                     if(one == oneSceneNode->AsOsgSceneNode()->GetRealNode())
                     {
-                        oneSceneNode->StateSet()|=VISUAL_STATE;
-                        one->setStateSet(T::m_pSceneGraph->ResouceLoader()->GetOrCreateStateSet(oneSceneNode->StateSet()));
+                        if(oneSceneNode->AsCommonSceneNode())
+                        {
+                            oneSceneNode->AsCommonSceneNode()->StateSet()|=VISUAL_STATE;
+                            one->setStateSet(T::m_pSceneGraph->ResouceLoader()->GetOrCreateStateSet(oneSceneNode->AsCommonSceneNode()->StateSet()));
+                        }
                     }
                 }
 
@@ -169,8 +172,11 @@ protected:
         {
             if(pNode == oneSceneNode->AsOsgSceneNode()->GetRealNode())
             {
-                oneSceneNode->RemoveStateSet(VISUAL_STATE);
-                break;
+                if(oneSceneNode->AsCommonSceneNode())
+                {
+                    oneSceneNode->AsCommonSceneNode()->RemoveStateSet(VISUAL_STATE);
+                    break;
+                }
             }
         }
     }

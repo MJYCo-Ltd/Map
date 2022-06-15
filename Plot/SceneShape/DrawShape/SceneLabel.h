@@ -3,12 +3,12 @@
 #include <osgEarth/Text>
 
 #include <Plot/SceneShape/ILabel.h>
-#include <Inner/ImplSceneNode.hpp>
+#include <Inner/ImplCommonSceneNode.hpp>
 
-class CSceneLabel:public ImplSceneNode<ILabel>,public ISceneNodeAttach
+class CSceneLabel:public ImplCommonSceneNode<ILabel>,public ISceneNodeAttach
 {
 public:
-    CONSTRUCTOR(CSceneLabel,ImplSceneNode<ILabel>)
+    CONSTRUCTOR(CSceneLabel,ImplCommonSceneNode<ILabel>)
 
     /**
      * @brief 设置依附节点

@@ -4,15 +4,15 @@
 
 void CFlashAbility::InitAbility()
 {
-    m_pSceneNode->MergeStateSet(FLASH_DRAW_STATE);
+    m_pCommonSceneNode->MergeStateSet(FLASH_DRAW_STATE);
 
-    m_pSceneNode->AsOsgSceneNode()->GetOsgNode()->getOrCreateStateSet()
+    m_pCommonSceneNode->AsOsgSceneNode()->GetOsgNode()->getOrCreateStateSet()
             ->getOrCreateUniform("flashStartTime",osg::Uniform::FLOAT)->set((float)osg::Timer::instance()->time_s());
 }
 
 void CFlashAbility::RemoveAbility()
 {
-    m_pSceneNode->RemoveStateSet(FLASH_DRAW_STATE);
+    m_pCommonSceneNode->RemoveStateSet(FLASH_DRAW_STATE);
 }
 
 void CFlashAbility::UpdateAbility()
@@ -35,9 +35,9 @@ void CFlashAbility::UpdateAbility()
         }
 
         /// 更新数据
-        m_pSceneNode->AsOsgSceneNode()->GetOsgNode()->getOrCreateStateSet()
+        m_pCommonSceneNode->AsOsgSceneNode()->GetOsgNode()->getOrCreateStateSet()
                 ->getOrCreateUniform("flashDurTime",osg::Uniform::FLOAT)->set(.5f/nFlashHZ);
-        m_pSceneNode->AsOsgSceneNode()->GetOsgNode()->getOrCreateStateSet()
+        m_pCommonSceneNode->AsOsgSceneNode()->GetOsgNode()->getOrCreateStateSet()
                 ->getOrCreateUniform("flashIntervalTime",osg::Uniform::FLOAT)->set(1.f/nFlashHZ);
 
         m_bStatusChanged=false;
@@ -46,7 +46,7 @@ void CFlashAbility::UpdateAbility()
     /// 闪烁颜色更改
     if(m_bColorChanged)
     {
-        m_pSceneNode->AsOsgSceneNode()->GetOsgNode()->getOrCreateStateSet()
+        m_pCommonSceneNode->AsOsgSceneNode()->GetOsgNode()->getOrCreateStateSet()
                 ->getOrCreateUniform("flashColor",osg::Uniform::FLOAT_VEC4)
                 ->set(osg::Vec4(m_stFlahColor.fR,m_stFlahColor.fG,m_stFlahColor.fB,m_stFlahColor.fA));
 
@@ -62,7 +62,7 @@ void CFlashAbility::UpdateAbility()
         }
         else
         {
-            m_pSceneNode->RemoveStateSet(FLASH_DRAW_STATE);
+            m_pCommonSceneNode->RemoveStateSet(FLASH_DRAW_STATE);
         }
         m_bFlashChanged=false;
     }

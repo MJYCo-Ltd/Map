@@ -1,15 +1,15 @@
 #ifndef INTERFACE_SCENE_GROUP_HEARDER_H
 #define INTERFACE_SCENE_GROUP_HEARDER_H
 
-#include <SceneGraph/ISceneNode.h>
+#include <Plot/SceneShape/ICommonSceneNode.h>
 
 /**
  * @brief 场景组节点
  */
-class ISceneGroup:public ISceneNode
+class ISceneGroup:public ICommonSceneNode
 {
 public:
-    CONSTRUCTOR(ISceneGroup,ISceneNode)
+    CONSTRUCTOR(ISceneGroup,ICommonSceneNode)
 
     /**
      * @brief

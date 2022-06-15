@@ -3,7 +3,7 @@
 
 class IFlashAbility;
 class IFlatAbility;
-class ISceneNode;
+class ICommonSceneNode;
 
 /**
  * @brief 场景节点类
@@ -19,7 +19,7 @@ public:
     /**
      * @brief 绑定场景节点
      */
-    virtual void BoundNode(ISceneNode*)=0;
+    virtual void BoundNode(ICommonSceneNode*)=0;
 
     /**
      * @brief 转换成闪烁能力

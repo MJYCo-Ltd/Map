@@ -2,11 +2,11 @@
 #define CSCENEIMAGE_H
 
 #include <Plot/SceneShape/IImage.h>
-#include <Inner/ImplSceneNode.hpp>
-class CSceneImage:public ImplSceneNode<IImage>
+#include <Inner/ImplCommonSceneNode.hpp>
+class CSceneImage:public ImplCommonSceneNode<IImage>
 {
 public:
-    CONSTRUCTOR(CSceneImage,ImplSceneNode<IImage>)
+    CONSTRUCTOR(CSceneImage,ImplCommonSceneNode<IImage>)
 protected:
     ~CSceneImage();
     void ImageSizeChanged(){if(m_stImageSize) m_stImageSize.bOutSet=true;NodeChanged();}
