@@ -28,6 +28,7 @@ CStarEnv::CStarEnv(ISceneGraph *pSceneGraph):
     setRenderOrder(osg::Camera::PRE_RENDER);
     setAllowEventFocus(false);
     setReferenceFrame(osg::Transform::ABSOLUTE_RF);
+    setClearMask(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     /// 不进行远近裁剪面的计算
     setComputeNearFarMode(osg::CullSettings::DO_NOT_COMPUTE_NEAR_FAR);
@@ -77,13 +78,20 @@ void CStarEnv::traverse(osg::NodeVisitor& nv)
 
     if (m_pMainCamera.valid() && osg::NodeVisitor::CULL_VISITOR == nv.getVisitorType())
     {
-        osg::Matrix matrix = m_pMainCamera->getViewMatrix();
-        matrix.getRotate().get(matrix);
-        this->setViewMatrix(m_rRoate*matrix);
-
-        if(GL_DEPTH_BUFFER_BIT != m_pMainCamera->getClearMask() && m_pMilkyway->Visible())
+        if(GL_DEPTH_BUFFER_BIT != m_pMainCamera->getClearMask())
         {
             m_pMainCamera->setClearMask(GL_DEPTH_BUFFER_BIT);
+        }
+
+        osg::Matrix matrix = m_pMainCamera->getViewMatrix();
+        matrix.getRotate().get(matrix);
+        if(m_bRotate)
+        {
+        this->setViewMatrix(m_rRoate*matrix);
+    }
+        else
+        {
+            this->setViewMatrix(matrix);
         }
     }
 
@@ -112,22 +120,18 @@ void CStarEnv::SetConstellationVisible(bool bVisible)
 void CStarEnv::SetMilkwayVisible(bool bVisible)
 {
     m_pMilkyway->SetVisible(bVisible);
-    if(bVisible)
-    {
-        m_pMainCamera->setClearMask(GL_DEPTH_BUFFER_BIT);
-    }
-    else
-    {
-        m_pMainCamera->setClearMask(GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT);
-    }
 }
 
 void CStarEnv::UpdateMatrix(const Math::CMatrix &rRotate)
 {
+    m_bRotate = rRotate;
+    if(m_bRotate)
+    {
     m_rRoate.set(rRotate(0, 0), rRotate(0, 1), rRotate(0, 2), 0.,
                  rRotate(1, 0), rRotate(1, 1), rRotate(1, 2), 0.,
                  rRotate(2, 0), rRotate(2, 1), rRotate(2, 2), 0.,
                  0., 0., 0., 1.);
+}
 }
 
 void CStarEnv::InitProjMatrix()

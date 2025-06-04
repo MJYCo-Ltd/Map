@@ -90,15 +90,14 @@ public:
      */
     void EndCapture() override;
 
-    /**
-     * @brief 更新时间
-     */
-    void UpdateTime(double dt)override;
+    void BeginAvoidDrag() override;
+    void EndAvoidDrag()override;
 
     /**
      * @brief 锁定视角
      */
     void SetLockView(bool)override;
+
 #ifdef NEED_VR
     /**
      * @brief 将视口的内容显示到VR上

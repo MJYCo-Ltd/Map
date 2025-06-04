@@ -1,14 +1,21 @@
 ﻿#include <osgViewer/View>
 #include <osg/MatrixTransform>
+#include <osg/Timer>
 #include <osgEarth/Version>
 #include <osgEarth/Terrain>
 #include <osgEarth/Lighting>
 #include <osgEarth/GLUtils>
 #include <osgEarth/LogarithmicDepthBuffer>
 #include <osgEarth/EarthManipulator>
+#include <osgEarth/TMS>
+#include <osgEarth/GDAL>
+#include <osgEarth/OGRFeatureSource>
+#include <osgEarth/FeatureImageLayer>
 
 #include <GisMath/GisMath.h>
 #include <Satellite/Date.h>
+#include <Satellite/CoorSys.h>
+
 #include <Inner/IRender.h>
 #include <Inner/ILoadResource.h>
 #include <Inner/IOsgSceneNode.h>
@@ -52,8 +59,9 @@ CMap::~CMap()
 }
 
 /// 初始化地图路径
-bool CMap::LoadUserMap(const std::string &sFileName, bool bRef)
+bool CMap::LoadUserMap(const std::string &sFileName, bool bRef, bool bRefresh)
 {
+    m_bNeedFresh = bRefresh;
     m_emType = MAP_USER;
 
     std::string sRealFileName;
@@ -67,7 +75,7 @@ bool CMap::LoadUserMap(const std::string &sFileName, bool bRef)
     }
 
     /// 如果两者不等
-    if(sRealFileName != m_sUserMapPath)
+    if(bRefresh || sRealFileName != m_sUserMapPath)
     {
         m_sUserMapPath = sRealFileName;
         LoadMap();
@@ -188,10 +196,10 @@ bool CMap::ConvertCoord(int &fX, int &fY, ScenePos &geoPos, short TranType)
             osgEarth::GeoPoint geoPoint(IOsgMapSceneNode::s_pWGS84,geoPos.dX,geoPos.dY,geoPos.dZ),geoOut;
 
             if(geoPoint.transform(m_pCurMapNode->getMapSRS(),geoOut) &&
-                    m_pCurMapNode->getMapSRS()->transformToWorld(osg::Vec3d(geoOut.x(),geoOut.y(),geoOut.z()),world))
+                m_pCurMapNode->getMapSRS()->transformToWorld(osg::Vec3d(geoOut.x(),geoOut.y(),geoOut.z()),world))
             {
                 osg::Matrixd _MVPW = camera->getViewMatrix() * camera->getProjectionMatrix()
-                        * camera->getViewport()->computeWindowMatrix();
+                                     * camera->getViewport()->computeWindowMatrix();
 
                 osg::Vec3d scrennPos = world * _MVPW;
                 fX = scrennPos.x();
@@ -233,6 +241,109 @@ MapLayers CMap::GetMapLayers() const
     return(tmpLayers);
 }
 
+void CMap::addExternMapLayerLoadPath(int mtype, const std::string & spath)
+{
+    if(mtype == 1)
+    {
+        osgEarth::TMSImageLayer* layer = new osgEarth::TMSImageLayer();
+        layer->setURL(spath);
+        layer->setName(spath);
+        m_pCurMapNode->getMap()->addLayer(layer);
+    }
+    else if(mtype == 2)
+    {
+        osgEarth::GDALImageLayer* elev1 = new osgEarth::GDALImageLayer();
+        elev1->setURL(spath);
+        elev1->setName(spath);
+        m_pCurMapNode->getMap()->addLayer(elev1);
+    }
+    else if(mtype == 3)
+    {
+        osgEarth::GDALElevationLayer* elev1 = new osgEarth::GDALElevationLayer();
+        elev1->setURL(spath);
+        elev1->setName(spath);
+        m_pCurMapNode->getMap()->addLayer(elev1);
+    }
+    else if(mtype == 4)
+    {
+        osg::ref_ptr<osgEarth::OGRFeatureSource> features = new osgEarth::OGRFeatureSource();
+        features->setURL(spath);
+        features->setName("china");
+
+        // -- 定义要素数据的样式:配置线符号化器：
+        osgEarth::Style style;
+
+        // -- 可见性
+        osgEarth::RenderSymbol* rs = style.getOrCreate<osgEarth::RenderSymbol>();
+        rs->depthTest() = false;
+
+        // -- 贴地设置
+        osgEarth::AltitudeSymbol* alt = style.getOrCreate<osgEarth::AltitudeSymbol>();
+        alt->clamping() = alt->CLAMP_TO_TERRAIN;
+        alt->technique() = alt->TECHNIQUE_DRAPE;
+
+        osgEarth::LineSymbol* ls = style.getOrCreateSymbol<osgEarth::LineSymbol>();
+        ls->stroke()->color() = osgEarth::Color::Yellow;
+        ls->stroke()->width() = 2.0f;
+        ls->tessellationSize()->set(10000, osgEarth::Units::KILOMETERS);
+        osgEarth::FeatureImageLayer* layer = new osgEarth::FeatureImageLayer();
+        layer->setFeatureSource(features);
+
+        // -- 将style风格加载到图层中
+        osgEarth::StyleSheet* sheet = new osgEarth::StyleSheet();
+        sheet->addStyle(style);
+        layer->setStyleSheet(sheet);
+        m_pCurMapNode->getMap()->addLayer(layer);
+    }
+}
+
+void CMap::removeExternMapLayer(const std::string& spth)
+{
+    osgEarth::LayerVector layers;
+    m_pCurMapNode->getMap()->getLayers(layers);
+    for(auto it = layers.begin(); it != layers.end(); ++it)
+    {
+        if(osgEarth::Layer* layer = it->get())
+        {
+            bool rem = false;
+            if(osgEarth::TMSImageLayer * tmsl = dynamic_cast<osgEarth::TMSImageLayer *>(layer))
+            {
+                if(tmsl->getURL() == osgEarth::URI(spth))
+                {
+                    rem = true;
+                }
+            }
+            else if(osgEarth::GDALImageLayer * gdil = dynamic_cast<osgEarth::GDALImageLayer *>(layer))
+            {
+                if(gdil->getURL() == osgEarth::URI(spth))
+                {
+                    rem = true;
+                }
+            }
+            else if(osgEarth::GDALElevationLayer * adel = dynamic_cast<osgEarth::GDALElevationLayer *>(layer))
+            {
+                if(adel->getURL() == osgEarth::URI(spth))
+                {
+                    rem = true;
+                }
+            }
+            else if(osgEarth::FeatureImageLayer * fil = dynamic_cast<osgEarth::FeatureImageLayer *>(layer))
+            {
+                if(osgEarth::OGRFeatureSource * fs = dynamic_cast<osgEarth::OGRFeatureSource *>(fil->getFeatureSource()))
+                {
+                    if(fs->getURL() == osgEarth::URI(spth))
+                    {
+                        rem = true;
+                    }
+                }
+            }
+            if(rem)
+            {
+                m_pCurMapNode->getMap()->removeLayer(layer);
+            }
+        }
+    }
+}
 /// 控制图层显隐
 void CMap::SetLayerVisible(const std::string & sLayerName)
 {
@@ -369,7 +480,7 @@ void CMap::getScreenXY(int& x,int& y)
 
     eqcPos.fromWorld(m_pCurMapNode->getMapSRS(), out_world);
     eqcPos.makeGeographic();
-   
+
     x = eqcPos.vec3d().x();
     y = eqcPos.vec3d().y();
 }
@@ -388,7 +499,7 @@ void CMap::ClearLayers()
         m_pSceneGraph->SceneGraphRender()->AddUpdateOperation(new CMapModifyLayer(m_pCurMapNode,one->second->GetModelLayer(),false));
         delete one->second;
 
-       one =  m_userLayers.erase(one);
+        one =  m_userLayers.erase(one);
 
     }
     allObserver.clear();
@@ -431,6 +542,7 @@ void CMap::SetEarthSelfRotate(bool bSelfRotate)
     if(m_bSelfRotate != bSelfRotate)
     {
         m_bSelfRotate = bSelfRotate;
+        m_bRoateChanged = true;
     }
 }
 
@@ -455,7 +567,7 @@ void CMap::SetNightColor(const SceneColor &rColor)
 
 void CMap::DateChanged()
 {
-    m_pSpaceEnv->UpdateDate(m_dMJD);
+    m_bDateChanged = true;
 }
 
 /// 鼠标移动消息
@@ -507,7 +619,7 @@ void CMap::MouseDblClick(MouseButtonMask  type, int nX, int nY)
 
 void CMap::SetLockView(bool bLock)
 {
-     dynamic_cast<IOsgViewPoint*>(m_pSceneGraph->GetMainWindow()->GetMainViewPoint())->SetLockView(bLock);
+    dynamic_cast<IOsgViewPoint*>(m_pSceneGraph->GetMainWindow()->GetMainViewPoint())->SetLockView(bLock);
 }
 
 void CMap::SetViewPos(const ScenePos & pos)
@@ -582,6 +694,16 @@ void CMap::FrameCall()
         {
             m_pGroup->getOrCreateStateSet()->setMode(GL_DEPTH_TEST,osg::StateAttribute::ON);
             m_pDepth->setWriteMask(true);
+
+            if(!m_pRotateNode.valid())
+            {
+                m_pRotateNode = new osg::MatrixTransform;
+            }
+            else
+            {
+                m_pRotateNode->removeChildren(0,m_pRotateNode->getNumChildren());
+            }
+
             if(!m_p3DRoot.valid())
             {
                 m_p3DRoot = new osg::Group;
@@ -591,18 +713,29 @@ void CMap::FrameCall()
 
             if(!m_p3DRoot->containsNode(m_pCurMapNode))
             {
+                /// 移除已有的地球
                 m_p3DRoot->removeChildren(2,1);
                 m_p3DRoot->addChild(m_pCurMapNode);
             }
 
             /// 添加到根节点
-            m_pGroup->addChild(m_pSpaceEnv->AsOsgSceneNode()->GetRealNode());
-            m_pGroup->addChild(m_p3DRoot);
+            if(m_bSelfRotate)
+            {
+                m_pRotateNode->addChild(m_p3DRoot);
+                m_pGroup->addChild(m_pSpaceEnv->AsOsgSceneNode()->GetRealNode());
+                m_pGroup->addChild(m_pRotateNode);
+            }
+            else
+            {
+                m_pRotateNode->addChild(m_pSpaceEnv->AsOsgSceneNode()->GetRealNode());
+                m_pGroup->addChild(m_pRotateNode);
+                m_pGroup->addChild(m_p3DRoot);
+            }
         }
         else /// 如果是二维地球
         {
             dynamic_cast<IOsgViewPoint*>(m_pSceneGraph->GetMainWindow()->GetMainViewPoint())
-                    ->GetOsgView()->getCamera()->setClearMask(GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT);
+                ->GetOsgView()->getCamera()->setClearMask(GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT);
             m_pGroup->getOrCreateStateSet()->setMode(GL_DEPTH_TEST,osg::StateAttribute::OFF);
             m_pDepth->setWriteMask(false);
 
@@ -655,7 +788,7 @@ void CMap::FrameCall()
         IOsgViewPoint* pViewPoint = dynamic_cast<IOsgViewPoint*>(m_pSceneGraph->GetMainWindow()->GetMainViewPoint());
         if(nullptr != pViewPoint)
         {
-            pViewPoint->ViewPointTypeChanged(m_bIs3D ? IOsgViewPoint::View_3DMap : IOsgViewPoint::View_2DMap);
+            pViewPoint->ViewPointTypeChanged(m_bIs3D ? m_bSelfRotate ? IOsgViewPoint::View_Osg : IOsgViewPoint::View_3DMap : IOsgViewPoint::View_2DMap);
         }
 
         m_bMapChanged=false;
@@ -664,9 +797,16 @@ void CMap::FrameCall()
     
 
     /// 每一帧更新一次
-    if(m_pCurMapNode.valid())
+    if(m_bMouseMove)
     {
-        if(m_bIs3D)
+        ConvertCoord(m_nX,m_nY,m_stMousePos,0);
+        m_bMouseMove=false;
+    }
+
+    if(m_bIs3D)
+    {
+        /// 防止三维穿地
+        //if(0)
         {
             static osgEarth::LogarithmicDepthBuffer s_logDepthBuffer;
 
@@ -695,10 +835,69 @@ void CMap::FrameCall()
             }
         }
 
-        if(m_bMouseMove)
+        /// 如果自转更新了
+        if(m_bRoateChanged)
         {
-            ConvertCoord(m_nX,m_nY,m_stMousePos,0);
-            m_bMouseMove=false;
+            IOsgViewPoint* pViewPoint = dynamic_cast<IOsgViewPoint*>(m_pSceneGraph->GetMainWindow()->GetMainViewPoint());
+            if(nullptr != pViewPoint)
+            {
+                pViewPoint->ViewPointTypeChanged(m_bSelfRotate ? IOsgViewPoint::View_Osg : IOsgViewPoint::View_3DMap);
+            }
+
+            m_pGroup->removeChildren(0,m_pGroup->getNumChildren());
+            m_pRotateNode->removeChildren(0,m_pRotateNode->getNumChildren());
+            /// 添加到根节点
+            if(m_bSelfRotate)
+            {
+                m_pRotateNode->addChild(m_p3DRoot);
+                m_pGroup->addChild(m_pSpaceEnv->AsOsgSceneNode()->GetRealNode());
+                m_pGroup->addChild(m_pRotateNode);
+            }
+            else
+            {
+                m_pRotateNode->addChild(m_pSpaceEnv->AsOsgSceneNode()->GetRealNode());
+                m_pGroup->addChild(m_pRotateNode);
+                m_pGroup->addChild(m_p3DRoot);
+            }
+
+            m_bRoateChanged = false;
+        }
+
+        /// 星空背景更新
+        if(nullptr != m_pSpaceEnv)
+        {
+            if(m_bDateChanged)
+            {
+                Math::CMatrix RoateMatrix;
+                static Math::CMatrix EmptyMatrix;
+                if(m_bSelfRotate)
+                {
+                    RoateMatrix = Aerospace::CCoorSys::J20002ECF(m_dMJD);
+                    m_pSpaceEnv->UpdateDate(m_dMJD,EmptyMatrix,RoateMatrix);
+                }
+                else
+                {
+                    RoateMatrix = Aerospace::CCoorSys::ECF2J2000(m_dMJD);
+                    m_pSpaceEnv->UpdateDate(m_dMJD,RoateMatrix,EmptyMatrix);
+                }
+
+                if(RoateMatrix)
+                {
+                    m_pRotateNode->setMatrix(osg::Matrix(RoateMatrix(0,0),RoateMatrix(0,1),RoateMatrix(0,2),0.,
+                                                         RoateMatrix(1,0),RoateMatrix(1,1),RoateMatrix(1,2),0.,
+                                                         RoateMatrix(2,0),RoateMatrix(2,1),RoateMatrix(2,2),0.,
+                                                         0.,0.,0.,1.));
+                }
+                m_bDateChanged = false;
+            }
+
+            const Math::CVector& vSunPos = m_pSpaceEnv->GetSunPos();
+            if(vSunPos)
+            {
+                osg::Vec3 npos(vSunPos.GetX(),vSunPos.GetY(),vSunPos.GetZ());
+                m_pLight->setPosition(osg::Vec4(npos,.0));
+                m_pLightPosUniform->set(npos/npos.length());
+            }
         }
     }
 
@@ -726,7 +925,7 @@ void CMap::LoadMap()
     /// 保存之前的状态
     m_pPreMapNode = m_pCurMapNode;
 
-    auto pNode = m_pSceneGraph->ResouceLoader()->LoadNode(sFileName,false);
+    auto pNode = m_pSceneGraph->ResouceLoader()->LoadNode(sFileName,false,m_bNeedFresh);
 
     /// 如果节点不等于0
     if(nullptr != pNode)
@@ -787,7 +986,7 @@ void CMap::Init3DLight()
     m_pLight = new osgEarth::LightGL3( 0 );
     m_pLight->setPosition( osg::Vec4f(0.0f, 0.0f, 1.0f, 0.0f) );
     m_pLight->setAmbient ( osg::Vec4f(m_stNightColor.fR,m_stNightColor.fG
-                                      ,m_stNightColor.fB,m_stNightColor.fA) );
+                                    ,m_stNightColor.fB,m_stNightColor.fA) );
     m_pLight->setDiffuse ( osg::Vec4f(1.0f, 1.0f, 1.0f, 1.0f) );
     m_pLight->setSpecular( osg::Vec4f(1.0f, 1.0f, 1.0f, 1.0f) );
     lightSource->setLight(m_pLight);
@@ -818,9 +1017,12 @@ void CMap::Init3DLight()
 
 
     const Math::CVector& vSunPos = m_pSpaceEnv->GetSunPos();
-    osg::Vec3 npos(vSunPos.GetX(),vSunPos.GetY(),vSunPos.GetZ());
-    m_pLight->setPosition(osg::Vec4(npos,.0));
-    m_pLightPosUniform->set(npos/npos.length());
+    if(vSunPos)
+    {
+        osg::Vec3 npos(vSunPos.GetX(),vSunPos.GetY(),vSunPos.GetZ());
+        m_pLight->setPosition(osg::Vec4(npos,.0));
+        m_pLightPosUniform->set(npos/npos.length());
+    }
 }
 
 static const char s_sMap2D[]="IMap2D";

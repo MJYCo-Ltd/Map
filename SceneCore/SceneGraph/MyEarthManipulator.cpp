@@ -1,4 +1,6 @@
 #include <Inner/OsgExtern/IOsgMapSceneNode.h>
+#include <VersionMathCommon.h>
+#include <Math/VecMat.h>
 #include "MyEarthManipulator.h"
 
 CMyEarthManipulator::CMyEarthManipulator(MapType type):
@@ -44,18 +46,31 @@ void CMyEarthManipulator::ChangeMap(MapType emType)
 }
 
 /// 处理处理消息
-bool CMyEarthManipulator::handle(const osgGA::GUIEventAdapter& ea, osgGA::GUIActionAdapter& us)
+bool CMyEarthManipulator::handle(const osgGA::GUIEventAdapter& ea, osgGA::GUIActionAdapter& aa)
 {
     switch (ea.getEventType())
     {
-        case osgGA::GUIEventAdapter::DOUBLECLICK:
-            return true;
-        case osgGA::GUIEventAdapter::KEYDOWN:
+    case osgGA::GUIEventAdapter::DOUBLECLICK:
+        if(m_bAvoidDClick)
         {
-            if(ea.getKey()==32 &&m_bLockView) //锁定视角排除空格事件
-                return true;
+            return true;
         }
+        break;
+    case osgGA::GUIEventAdapter::KEYDOWN:
+
+        if(ea.getKey()==32 &&m_bLockView) //锁定视角排除空格事件
+        {
+            return true;
+        }
+        break;
+    case osgGA::GUIEventAdapter::DRAG:
+        if(m_bAvoidDrag && ea.getButtonMask() == osgGA::GUIEventAdapter::LEFT_MOUSE_BUTTON)
+        {
+            return(true);
+        }
+        break;
     }
+
     if(MAP_2D == m_emType && !m_bCalFactor)
     {
         m_dTanFvoy = tan(osg::DegreesToRadians(_lastKnownVFOV/2.));
@@ -72,14 +87,13 @@ bool CMyEarthManipulator::handle(const osgGA::GUIEventAdapter& ea, osgGA::GUIAct
         m_bInit = true;
     }
 
-    return(osgEarth::Util::EarthManipulator::handle(ea,us));
+    return(osgEarth::Util::EarthManipulator::handle(ea,aa));
 }
 
 
 void CMyEarthManipulator::pan(double dx, double dy)
 {
-    if(m_bLockView)
-        return;
+    if(m_bLockView) return;
     osgEarth::Util::EarthManipulator::pan(dx,dy);
 
     if(MAP_2D == m_emType)
@@ -115,8 +129,7 @@ void CMyEarthManipulator::pan(double dx, double dy)
 
 void CMyEarthManipulator::rotate(double dx, double dy)
 {
-    if(m_bLockView)
-        return;
+    if(m_bLockView) return;
     if(MAP_3D == m_emType)
     {
         osgEarth::Util::EarthManipulator::rotate(dx,dy);
@@ -127,26 +140,24 @@ void CMyEarthManipulator::rotate(double dx, double dy)
     }
 }
 
-#include <iostream>
 void CMyEarthManipulator::zoom(double dx, double dy, osg::View *view)
 {
-    if(m_bLockView)
-        return;
+    if(m_bLockView) return;
     osgEarth::Util::EarthManipulator::zoom(-dx,-dy,view);
     switch(m_emType)
     {
     case MAP_3D:
     {
-//        osgEarth::Viewpoint here = getViewpoint();
-//        if(dy>0)
-//        {
-//            here.range() = here.range().get() * 0.9;
-//        }
-//        else
-//        {
-//            here.range() = here.range().get() * 1.1;
-//        }
-//        setViewpoint( here, 0.5 );
+        //        osgEarth::Viewpoint here = getViewpoint();
+        //        if(dy>0)
+        //        {
+        //            here.range() = here.range().get() * 0.9;
+        //        }
+        //        else
+        //        {
+        //            here.range() = here.range().get() * 1.1;
+        //        }
+        //        setViewpoint( here, 0.5 );
     }
         break;
     case MAP_2D:
@@ -226,9 +237,4 @@ void CMyEarthManipulator::SetViewPoint(const SceneViewPoint &viewPoint,double dT
         vp.pitch()->set(-viewPoint.fElev,osgEarth::Units::DEGREES);
     }
     setViewpoint(vp,dTimes);
-}
-
-void CMyEarthManipulator::SetLockView(bool bLock)
-{
-    m_bLockView = bLock;
 }

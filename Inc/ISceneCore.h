@@ -39,11 +39,30 @@ extern "C"
     SCENECORESHARED_EXPORT ISceneCore* GetSceneCore();
 
     /**
+     * @brief 移除渲染场景核心库
+     */
+    SCENECORESHARED_EXPORT void CloseSceneCore();
+
+    /**
      * @brief 检查电脑配置是否支持
      * @param argv 为mian函数中第二个参数
      * @return
      */
     SCENECORESHARED_EXPORT bool CheckPC(char *argv[]);
+
+    /**
+     * @brief 将路径转成utf-8编码的字符串
+     * @param sPath 指定路径
+     * @return
+     */
+    SCENECORESHARED_EXPORT std::string Convert2Utf8(const std::string& sPath);
+
+    /**
+     * @brief 将路径统一成本地编码
+     * @param sPath 指定路径
+     * @return
+     */
+    SCENECORESHARED_EXPORT std::string Convert2Local(const std::string& sPath);
 
 #ifdef NEED_VR
     /**

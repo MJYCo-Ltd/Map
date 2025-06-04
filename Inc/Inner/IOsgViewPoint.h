@@ -12,8 +12,8 @@ public:
         View_2DMap,  /// 二维查看
         View_3DMap,  /// 三维查看
         View_Osg,    /// 不使用地图的时候的操作器
-        View_User,/// 用户查看
-        View_Node /// 跟踪节点
+        View_User,   /// 用户查看
+        View_Node    /// 跟踪节点
     };
 
     virtual ~IOsgViewPoint(){}

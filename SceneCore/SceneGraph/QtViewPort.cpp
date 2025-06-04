@@ -71,6 +71,10 @@ QtViewPort::QtViewPort(IRender *pRender,ISceneGraph *pSceneGraph):
     {
         m_pView->getCamera()->setProjectionMatrixAsOrtho2D(0,C_WINDOW_WIDTH,0,C_WINDOW_HEIGHT);
     }
+    else
+    {
+        m_pView->getCamera()->setProjectionMatrixAsPerspective(45,1.0,0.01,100.);
+    }
 
     m_pView->addEventHandler(new osgViewer::StatsHandler);
     m_pView->addEventHandler(new ViewPortEventCallback(this));
@@ -365,6 +369,16 @@ void QtViewPort::FrameEvent()
                 m_p3DEarthManipulator->InitHomePoint(m_stHomePoint);
             }
             break;
+        case View_Osg:
+            if(m_pSelfManipulator)
+            {
+                m_pSelfManipulator->setDistance(m_stHomePoint.fDistance);
+                m_pSelfManipulator->setCenter(osg::Vec3(m_stHomePoint.stPos.dX,m_stHomePoint.stPos.dY,
+                                                        m_stHomePoint.stPos.dZ));
+                m_pSelfManipulator->setHeading(osg::DegreesToRadians(m_stHomePoint.fAzimuth));
+                m_pSelfManipulator->setElevation(osg::DegreesToRadians(m_stHomePoint.fElev));
+            }
+            break;
         default:
             break;
         }
@@ -535,19 +549,16 @@ void QtViewPort::FrameEvent()
             m_pView->setCameraManipulator(m_p3DEarthManipulator);
             break;
         case View_Osg:
-            if(!m_pSelfManipulator.valid())
-            {
-                m_pSelfManipulator = new osgGA::TrackballManipulator;
-            }
             m_pView->setCameraManipulator(m_pSelfManipulator);
             break;
         case View_Node:
+            break;
+        case IOsgViewPoint::View_User:
             break;
         }
 
         m_bViewTypeChanged=false;
     }
-
 
 }
 
@@ -616,9 +627,28 @@ void QtViewPort::EndCapture()
     }
 }
 
-/// 更新时间
-void QtViewPort::UpdateTime(double dt)
+void QtViewPort::BeginAvoidDrag()
 {
+    if(m_p2DEarthManipulator.valid())
+    {
+        m_p2DEarthManipulator.get()->AvoidDrag(true);
+    }
+    if(m_p3DEarthManipulator.valid())
+    {
+        m_p3DEarthManipulator.get()->AvoidDrag(true);
+    }
+}
+
+void QtViewPort::EndAvoidDrag()
+{
+    if(m_p2DEarthManipulator.valid())
+    {
+        m_p2DEarthManipulator.get()->AvoidDrag(false);
+    }
+    if(m_p3DEarthManipulator.valid())
+    {
+        m_p3DEarthManipulator.get()->AvoidDrag(false);
+    }
 }
 
 void QtViewPort::SetLockView(bool bLock)

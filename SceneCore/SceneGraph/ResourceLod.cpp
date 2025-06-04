@@ -9,6 +9,8 @@
 #include <osgEarth/Utils>
 #include <osgEarth/VirtualProgram>
 #include <QTextCodec>
+#include <QFileInfo>
+#include <ISceneCore.h>
 #include "ResourceLod.h"
 
 class MyProxyNode:public osg::ProxyNode
@@ -51,6 +53,7 @@ CResourceLod::CResourceLod()
 {
     s_gNeedAss.insert("fbx");
     s_gNeedAss.insert("obj");
+    s_gNeedAss.insert("glb");
 }
 
 void CResourceLod::InitPath(const std::string &csAppPath)
@@ -59,7 +62,7 @@ void CResourceLod::InitPath(const std::string &csAppPath)
 }
 
 /// 加载模型
-osg::Node *CResourceLod::LoadNode(const std::string &sModelPath,bool bIsRef)
+osg::Node *CResourceLod::LoadNode(const std::string &sModelPath, bool bIsRef, bool bRefresh)
 {
     std::string modelPath;
     if(bIsRef)
@@ -70,18 +73,27 @@ osg::Node *CResourceLod::LoadNode(const std::string &sModelPath,bool bIsRef)
     {
         modelPath = sModelPath;
     }
-    QTextCodec *code = QTextCodec::codecForName("GB2312");
-    modelPath = code->fromUnicode(modelPath.c_str()).data();
+
+    if(!QFileInfo::exists(QString::fromLocal8Bit(Convert2Local(modelPath).c_str())))
+    {
+        return(nullptr);
+    }
+
     auto fileExten = osgDB::getLowerCaseFileExtension(modelPath);
     auto pFineOne = s_gNeedAss.find(fileExten);
     if(s_gNeedAss.end() != pFineOne)
     {
+        modelPath = Convert2Utf8(modelPath);
         modelPath +=".ass";
+    }
+    else
+    {
+        modelPath = Convert2Local(modelPath);
     }
 
 
     auto itor = m_mapNode.find(modelPath);
-    if(m_mapNode.end() != itor && itor->second.valid())
+    if(!bRefresh && m_mapNode.end() != itor && itor->second.valid())
     {
         return(itor->second.get());
     }

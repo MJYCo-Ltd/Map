@@ -73,16 +73,23 @@ contains(SDK_CONFIG,OSG){
     win32{
         INCLUDEPATH *=$${NEWGL3PATH}/include
         LIBS *= -L$${NEWGL3PATH}/lib
-        CONFIG (debug, debug|release){
-     #threads
-            LIBS *= -lOpenThreadsd
-     # osg libs
-            LIBS *= -losgd -losgDBd -losgGAd -losgSimd -losgViewerd -losgUtild -losgTextd -losgManipulatord -losgWidgetd
-     #osgEarth libs
-            LIBS *= -losgEarthd
-        }else{
+        msvc{
+            CONFIG (debug, debug|release){
+         #threads
+                LIBS *= -lOpenThreadsd
+         # osg libs
+                LIBS *= -losgd -losgDBd -losgGAd -losgSimd -losgViewerd -losgUtild -losgTextd -losgManipulatord
+         #osgEarth libs
+                LIBS *= -losgEarthd
+            }else{
+                LIBS *= -lOpenThreads
+                LIBS *= -losg -losgDB -losgGA -losgSim -losgViewer -losgUtil  -losgText  -losgManipulator
+                LIBS *= -losgEarth
+            }
+        }
+        mingw{
             LIBS *= -lOpenThreads
-            LIBS *= -losg -losgDB -losgGA -losgSim -losgViewer -losgUtil  -losgText  -losgManipulator  -losgWidget
+            LIBS *= -losg -losgDB -losgGA -losgSim -losgViewer -losgUtil  -losgText  -losgManipulator
             LIBS *= -losgEarth
         }
     }
@@ -90,7 +97,7 @@ contains(SDK_CONFIG,OSG){
     unix{
         LIBS *= -L$$PWD/../Bin/osglib
         LIBS *= -lOpenThreads
-        LIBS *= -losg -losgDB -losgGA -losgSim -losgViewer -losgUtil  -losgText  -losgManipulator  -losgWidget
+        LIBS *= -losg -losgDB -losgGA -losgSim -losgViewer -losgUtil  -losgText  -losgManipulator
         LIBS *= -losgEarth
     }
 }
