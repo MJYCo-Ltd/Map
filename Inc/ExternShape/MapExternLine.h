@@ -41,7 +41,7 @@ protected:
     ISceneGraph*  m_pSceneGraph{};
     IMapLine*     m_pMapLine{};
     double        m_dTessellation{300.};
-    IMapSceneNode::MAP_TERRAIN mTerrainType;
+    IMapSceneNode::MAP_TERRAIN mTerrainType{};
     std::vector<ScenePos>   m_listAllPos;
     std::vector<ScenePos> m_listVirtualPos;
 };

@@ -13,13 +13,20 @@ public:
     /**
      * @brief 设置圆锥半角
      */
-    void SetAngle(double dAngle)JUDGE_DOUBLE_CALL_FUNCTION(dAngle,m_dAngle,ShapeChanged)
-    double Angle() const{return(m_dAngle);}
+    void SetAngle(double dAngle)
+    {
+        SetShapeProperty(dAngle,m_drawProperties.m_dAngle,[this]{ShapeChanged();});
+    }
+    double Angle() const{return ReadShapeProperty(m_drawProperties.m_dAngle);}
 protected:
     virtual ~IConeSensor(){}
 
 protected:
-    double m_dAngle{5.0};
+    struct DrawProperties
+    {
+        double m_dAngle{5.0};
+    };
+    DrawProperties m_drawProperties;
 };
 
 #endif

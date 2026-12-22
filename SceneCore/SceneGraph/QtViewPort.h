@@ -6,12 +6,18 @@
 #endif
 
 #include <QObject>
+#include <QByteArray>
 #include <osgGA/TrackballManipulator>
 #include <osgGA/NodeTrackerManipulator>
+#include <osg/observer_ptr>
+#include <cstddef>
+#include <memory>
+#include <mutex>
 
 #include <SceneGraph/IViewPort.h>
 #include <SceneGraph/ISceneGraph.h>
 #include <Inner/IOsgViewPoint.h>
+#include <Inner/ThreadSafety/ObserverList.h>
 
 class IRender;
 class IOsgSceneNode;
@@ -19,10 +25,14 @@ class QtViewPointUpdateCallback;
 class CMyEarthManipulator;
 class QtViewHud;
 struct CaptureImageCallback;
+struct OsgMapState;
 
 class QtViewPort :public QObject,public IViewPort,public IOsgViewPoint
 {
     Q_OBJECT
+    friend struct CaptureImageCallback;
+    friend class ViewPortEventCallback;
+    friend class QtRender;
 public:
     explicit QtViewPort(IRender* pRender, ISceneGraph* pSceneGraph);
     ~QtViewPort();
@@ -39,11 +49,17 @@ public:
      */
     void ViewPointTypeChanged(ViewPointType emType) override;
 
+    /// 由渲染线程消费本场景当前已生效的地图快照。
+    void SyncMapView(const OsgMapState& state);
+
+    void SetTrackNode(ISceneNode* pNode) override;
+    ISceneNode* GetTrackNode()const override;
+
     /**
      * @brief 设置视点位置
      */
     void SetViewPoint(const SceneViewPoint&rViewPoint,unsigned int unTimes) override;
-    const SceneViewPoint& GetViewPoint() override;
+    SceneViewPoint GetViewPoint() override;
 
 	virtual void SetTrackViewPoint(const SceneViewPoint&) override;
     /**
@@ -114,11 +130,21 @@ public:
 protected:
     std::string GetTrackedDeviceString(vr::TrackedDeviceIndex_t unDevice, vr::TrackedDeviceProperty prop, vr::TrackedPropertyError *peError = NULL );
 #endif
-protected slots:
+protected Q_SLOTS:
     void EyePos(double dX,double dY, double dZ);
     void LookDir(double dX,double dY, double dZ);
+public Q_SLOTS:
     void CaptureImage(int nWidht, int nHeight,int nSize,QByteArray info);
 protected:
+    using PositionMessage = void (IViewPortMessageObserver::*)(const ScenePos&);
+    void QueuePosition(PositionMessage message,double dX,double dY,double dZ);
+    static void DeliverPosition(
+        const ObserverList<IViewPortMessageObserver>::Batch& observers,
+        PositionMessage message,double dX,double dY,double dZ);
+
+    void DeliverCaptureImage(int nWidht,int nHeight,int nSize,const QByteArray& info,
+                            const ObserverList<IViewPortMessageObserver>::Batch& observers);
+
     /**
      * @brief 删除从相机
      */
@@ -127,24 +153,95 @@ protected:
     /**
      * @brief 更新当前视点
      */
-    void UpdateViewPoint(CMyEarthManipulator* pEarthManipulator);
-    void UpdateViewPoint(osgGA::OrbitManipulator* pManipulator);
+    bool UpdateViewPoint(CMyEarthManipulator* pEarthManipulator);
+    bool UpdateViewPoint(CMyEarthManipulator* pEarthManipulator,SceneViewPoint& point);
+    void UpdateViewPoint(osgGA::OrbitManipulator* pManipulator,SceneViewPoint& point);
+    void ViewPointTypeChanged(ViewPointType emType,const OsgMapState& state);
+    void ConsumeRequests();
+    void ApplyManipulatorSettings();
+    void UpdateProjection();
+    void RestoreMapViewPoint();
 protected:
     std::list<osg::ref_ptr<osg::Camera>>           m_listStereoCamera;
-    std::list<IViewPortMessageObserver*>           m_pAllOserver;          /// 所有的消息订阅者
+    ObserverList<IViewPortMessageObserver>         m_pAllOserver;
     osg::ref_ptr<osgViewer::View>                  m_pView;
     osg::ref_ptr<CaptureImageCallback>             m_pPostDrawBack;       /// 绘制完成的回调
     osg::ref_ptr<CMyEarthManipulator>              m_p2DEarthManipulator; ///二维地图操作器
     osg::ref_ptr<CMyEarthManipulator>              m_p3DEarthManipulator; ///三维地图操作器
     osg::ref_ptr<osgGA::TrackballManipulator>      m_pSelfManipulator;    /// 没有地图的操作器
     osg::ref_ptr<osgGA::NodeTrackerManipulator>    m_pTrackManipulator;   /// 跟踪操作器
+    struct TrackTarget
+    {
+        ISceneNode* borrowed{};
+        std::weak_ptr<void> lifetime;
+        osg::observer_ptr<osg::Node> node;
+    };
+    struct ViewPortRequests
+    {
+        SceneViewPoint viewPoint;
+        double times{};
+        std::size_t viewPointRevision{};
+        bool viewPointChanged{false};
+        bool homeRequested{false};
+        bool homeAfterViewPoint{false};
+        bool avoidDrag{false};
+        bool avoidDragChanged{false};
+        bool lockView{false};
+        bool lockViewChanged{false};
+        bool captureRequested{false};
+        bool captureChanged{false};
+        SceneViewPoint trackViewPoint;
+        bool trackViewPointChanged{false};
+    };
+    /// 以下请求、发布值和目标登记由 m_trackMutex 保护。
+    ViewPortRequests                               m_requests;
+    SceneViewPoint                                 m_stPublishedViewPoint;
+    std::size_t                                    m_publishedViewPointRevision{};
+    TrackTarget                                    m_trackTarget;
+    std::size_t                                    m_trackRevision{};
+    /// 以下快照及操作器状态仅由渲染线程访问。
+    TrackTarget                                    m_frameTrackTarget;
+    std::size_t                                    m_frameTrackRevision{};
+    std::size_t                                    m_frameViewPointRevision{};
+    std::size_t                                    m_appliedViewPointRevision{};
+    std::size_t                                    m_appliedTrackRevision{};
+    std::weak_ptr<void>                             m_appliedTrackLifetime;
+    bool                                           m_bTrackViewPointPending{false};
+    bool                                           m_bTrackPathRefresh{false}; /// 仅由渲染线程刷新
+    osg::observer_ptr<osg::Node>                   m_pManipulatorMapNode; /// 仅记录绑定身份，不保存地图状态
     ViewPointType                                  m_emType{View_Osg};
     ViewPointType                                  m_emPreType{View_Osg};
     double                                         m_dTimes{0.};
     bool           m_bViewPointChanged{false};
-    bool           m_bViewTypeChanged{false};
-    bool           m_bRemoveCapture{false};
+    bool           m_bViewPointRequestExplicit{false};
+    bool           m_bInFrame{false};
+    bool           m_bHomeRequested{false};
+    bool           m_bHomeAfterViewPoint{false};
+    bool           m_bAvoidDrag{false};
+    bool           m_bAvoidDragChanged{false};
+    bool           m_bLockView{false};
+    bool           m_bLockViewChanged{false};
+    bool           m_bCaptureRequested{false};
+    bool           m_bCaptureChanged{false};
+    StereoType     m_emStereo{ANAGLYPHIC};
+    bool           m_bOpenStereo{false};
+    bool           m_bStereoChanged{false};
+    bool           m_bHomePointChanged{false};
+    bool           m_bHomePointExplicit{false};
+    bool           m_bUpdateProject{false};
+    bool           m_bUpdateViewPort{false};
+    bool           m_bBackColor{false};
+    ProjectType    m_emProjectType{Perspective};
+    SceneViewPoint m_stHomePoint;
+    CameraViewPort m_stViewPort;
+    SceneColor     m_stBackColor;
+    double         m_dProjectionWidth{};
+    double         m_dProjectionHeight{};
+    double         m_dStereoWidth{};
+    double         m_dStereoHeight{};
     SceneViewPoint m_stViewPoint;
+    SceneViewPoint m_savedMapViewPoint; /// 自转期间保留的地理视点，不持有地图资源
+    bool           m_bSavedMapViewPoint{false};
 	SceneViewPoint m_stTrackViewPoint;									///跟踪视角
     QtViewHud*     m_pHud{};                                         /// 屏显根节点
     ISceneGraph*   m_pSceneGraph{};                                  /// 设置场景

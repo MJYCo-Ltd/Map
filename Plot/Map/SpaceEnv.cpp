@@ -3,6 +3,7 @@
 #include <Math/Quaternion.h>
 #include <SatelliteToolKit/SatelliteToolKit.h>
 #include <Plot/Map/SpaceEnv/ISpaceBackGround.h>
+#include <Plot/NodeCreate.h>
 #include <ISceneCore.h>
 #include <Inner/IRender.h>
 #include <Inner/OsgExtern/OsgExtern.h>
@@ -14,11 +15,39 @@ CSpaceEnv::CSpaceEnv(ISceneGraph *pSceneGraph):
     m_vAllPos.resize(11);
 }
 
+CSpaceEnv::~CSpaceEnv()
+{
+    CSpaceEnv::PrepareForRemoval();
+}
+
+void CSpaceEnv::PrepareForRemoval()
+{
+    if(m_bRemovalPrepared)
+    {
+        return;
+    }
+    ImplSceneGroup<ISpaceEnv>::PrepareForRemoval();
+    if(m_pSpaceBackGround != nullptr)
+    {
+        m_pSpaceBackGround->AsOsgSceneNode()->SetCanDelete(true);
+        m_pSpaceBackGround = nullptr;
+    }
+    if(m_pMainCamera.valid())
+    {
+        m_pMainCamera->setClearMask(GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT);
+        m_pMainCamera = nullptr;
+    }
+}
+
 /// 设置主相机
 void CSpaceEnv::SetMainCamara(osg::Camera *pCamera)
 {
     m_pMainCamera = pCamera;
-    m_pMainCamera->setClearMask(GL_DEPTH_BUFFER_BIT);
+    if(m_pMainCamera.valid())
+    {
+        m_pMainCamera->setClearMask(m_frameVisible && m_pSpaceBackGround != nullptr ? GL_DEPTH_BUFFER_BIT :
+                                       GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT);
+    }
 }
 
 ISpaceBackGround *CSpaceEnv::GetSpaceBackGround()
@@ -35,17 +64,26 @@ void CSpaceEnv::InitNode()
         osg::notify(osg::WARN)<<sErrorInfo<<std::endl;
     }
 
-    m_pSpaceBackGround = dynamic_cast<ISpaceBackGround*>(m_pSceneGraph->GetPlot()->CreateSceneNode("ISpaceBackGround"));
+    m_pSpaceBackGround = PlotCreate::Node<ISpaceBackGround>(
+        m_pSceneGraph->GetPlot(), "ISpaceBackGround");
+    if (m_pSpaceBackGround != nullptr &&
+        (m_pSpaceBackGround->AsOsgSceneNode() == nullptr ||
+         m_pSpaceBackGround->AsOsgSceneNode()->GetRealNode() == nullptr))
+    {
+        m_pSpaceBackGround = nullptr;
+    }
 
     ImplSceneGroup<ISpaceEnv>::InitNode();
     /// 判断是否加载成功
-    if(nullptr != m_pSpaceBackGround)
+    if(m_pSpaceBackGround != nullptr && AddSceneNode(m_pSpaceBackGround))
     {
-        AddSceneNode(m_pSpaceBackGround);
+        m_pSpaceBackGround->AsOsgSceneNode()->SetCanDelete(false);
     }
     else
     {
-        m_pMainCamera->setClearMask(GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT);
+        m_pSpaceBackGround = nullptr;
+        if(m_pMainCamera.valid())
+            m_pMainCamera->setClearMask(GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT);
     }
 }
 
@@ -84,16 +122,12 @@ void CSpaceEnv::UpdateDate(double dMJD, const Math::CMatrix& rBackGroundMatrix, 
     }
 }
 
-void CSpaceEnv::VisibleChanged()
+void CSpaceEnv::UpdateNodeFrame()
 {
-    if(m_bVisible)
+    ImplSceneGroup<ISpaceEnv>::UpdateNodeFrame();
+    if(m_frameVisibleChanged && m_pMainCamera.valid())
     {
-        m_pMainCamera->setClearMask(GL_DEPTH_BUFFER_BIT);
+        m_pMainCamera->setClearMask(m_frameVisible && m_pSpaceBackGround != nullptr ? GL_DEPTH_BUFFER_BIT :
+                                       GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT);
     }
-    else
-    {
-        m_pMainCamera->setClearMask(GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT);
-    }
-
-    ImplSceneGroup<ISpaceEnv>::VisibleChanged();
 }

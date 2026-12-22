@@ -5,6 +5,9 @@
 /// 形状 更新
 void CSceneEllipsoid::UpdateShape()
 {
+    const auto& [m_emDrawType,m_unSegments,m_dEquator,m_dPolar,
+                 m_dMinAzim,m_dMaxAzim,m_dMinElev,m_dMaxElev,
+                 m_dHAngle,m_dVAngle,m_dAngle,m_sImagePath] = m_frameProperties;
     m_pGeometry->removePrimitiveSet(0,m_pGeometry->getNumPrimitiveSets());
     m_pEllipsoidModel->setRadiusEquator(m_dEquator);
     m_pEllipsoidModel->setRadiusPolar(m_dPolar);
@@ -16,7 +19,7 @@ void CSceneEllipsoid::UpdateShape()
             dLatSegmentSize,dLonSegmentSize;
 
     int nLatSegments(m_unSegments),nLonSegments(nLatSegments*2);
-    osg::Texture2D* pTexture=nullptr;
+    osg::ref_ptr<osg::Texture2D> pTexture;
 
     switch (m_emDrawType)
     {
@@ -38,7 +41,7 @@ void CSceneEllipsoid::UpdateShape()
         m_pNormals->reserve(m_pVertexArray->capacity());
         m_pGeometry->setNormalArray(m_pNormals);
 
-        if(nullptr != pTexture)
+        if(pTexture.valid())
         {
 
             m_pTexCoords->clear();
@@ -49,7 +52,7 @@ void CSceneEllipsoid::UpdateShape()
             m_pGeometry->setTexCoordArray(0,m_pTexCoords);
             auto pNodeState = m_pGeometry->getOrCreateStateSet();
 
-            pNodeState->setTextureAttribute(0, pTexture);
+            pNodeState->setTextureAttribute(0, pTexture.get());
 
             MergeStateSet(GLOBAL_DRAW_STATE);
         }
@@ -57,7 +60,7 @@ void CSceneEllipsoid::UpdateShape()
         {
             m_pGeometry->setTexCoordArray(0,nullptr);
             m_pGeometry->setNormalArray(nullptr);
-            m_pGeometry->getOrCreateStateSet()->removeTextureAttribute(0,pTexture);
+            m_pGeometry->getOrCreateStateSet()->removeTextureAttribute(0,pTexture.get());
 
             /// 如果VP中有函数则移除
             RemoveStateSet(GLOBAL_DRAW_STATE);
@@ -145,7 +148,7 @@ void CSceneEllipsoid::UpdateShape()
 
             m_pVertexArray->push_back(osg::Vec3(gx,gy,gz));
 
-            if(nullptr != pTexture)
+            if(pTexture.valid())
             {
                 ds = (lon + 180) / 360.0;
                 dt = (lat + 90.0) / 180.0;
@@ -218,7 +221,7 @@ void CSceneEllipsoid::UpdateShape()
             m_pGeometry->addPrimitiveSet(el1);
         }
     }
-    else if(nullptr != pTexture)
+    else if(pTexture.valid())
     {
         m_pTexCoords->dirty();
     }

@@ -10,9 +10,9 @@ public:
     CONSTRUCTOR(CMapPolygon3D,ImplMapSceneGeometry<IMapPolygon3D>)
 
     /**
-     * @brief 初始化节点
+     * @brief 预检绘制依赖
      */
-    void InitNode() override;
+    bool PrepareDependencies();
 };
 
 #endif // CMAPPOLYGON3D_H

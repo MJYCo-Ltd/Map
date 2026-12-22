@@ -15,6 +15,8 @@
 #include <Plot/Map/IMapLocation.h>
 
 #include <Inner/Common/ImplSceneGroup.hpp>
+#include <mutex>
+#include <thread>
 
 class ILine;
 class IImage;
@@ -23,6 +25,9 @@ class CSatelliteShow:public ImplSceneGroup<ISatellite>
 {
 public:
     CONSTRUCTOR(CSatelliteShow,ImplSceneGroup<ISatellite>)
+
+    // 登记和初始化前准备必要依赖，失败依赖仍由原工厂回收。
+    bool PrepareDependencies();
 
     /**
      * @brief 初始化节点
@@ -122,7 +127,10 @@ public:
      * @brief 设置轨道线宽
      */
     void SetOribitWidth(int width);
+
+    void PrepareForRemoval() override;
 protected:
+    void UpdateNodeFrame() override;
     void ModelChanged();
     void NameChanged();
     void NowTimeChanged();
@@ -135,18 +143,34 @@ protected:
     //计算2D轨迹
     void Cal2DOribit(const std::vector<Math::CVector>&);
 protected:
-    IMapLayer* m_pLayer;
-    MapType m_mapType;
+    IMapLayer* m_pLayer{};
+    std::weak_ptr<void> m_layerLifetime;
+    const std::thread::id m_layerOwnerThread{std::this_thread::get_id()};
+    std::string m_sLayerName;
+    int m_oribitWidth{3};
+    // 显示快照、二维节点列表及其退役共用此锁，轨道计算不持锁。
+    std::mutex m_displayMutex;
+    bool m_displayVisible{true};
+    bool m_displayDirty{true};
+    bool m_displayRetired{false};
+    int m_appliedDimension{-1};
+    bool m_hasEcfPosition{false};
 
     ISceneAttitudeGroup*       m_pSatellite{};          //卫星根节点
-    IMapLocation* m_pSatellitShow2D;
+    IMapLocation* m_pSatellitShow2D{};
+    std::weak_ptr<void> m_locationLifetime;
+    std::map<IMapLine*, std::weak_ptr<void>> m_oribit2DLifetimes;
 
     ISceneAttitudeGroup*       m_pSatelliteAtt{};       //卫星调姿节点
+    ISceneAttitudeGroup*       m_pSatelliteAtt2D{};     //二维图标调姿节点
     ISceneScaleGroup*          m_pSatelliteScale{};     //卫星缩放节点
+    ISceneLodGroup*            m_pSatelliteLod{};
     ISceneModel*               m_pModel{};              //3D模型
     IImage*                    m_pImage{};              //2D图标
+    IImage*                    m_pImage3D{};
     double                     m_lodDis{1e6};           //分级显示距离
     ILabel*                    m_pSatelliteName{};
+    ILabel*                    m_pSatelliteName2D{};
 
     ILine*                     m_pOribit{};
     std::vector<IMapLine*>     m_pOribit2DList{};

@@ -14,17 +14,35 @@ protected:
     /**
      * @brief 线宽更改
      */
-    void LineWidthChanged()SET_TRUE_SHAPE_UPDATE(m_bWidthChanged)
+    void LineWidthChanged()
+    {
+        m_pendingLineChanges.width = true;
+        ShapeChanged();
+    }
 
     /**
      * @brief 线型更改
      */
-    void LineTypeChanged()SET_TRUE_NODE_UPDATE(m_bLineTypeChanged)
+    void LineTypeChanged()
+    {
+        m_pendingLineChanges.type = true;
+        ShapeChanged();
+    }
 
     /**
      * @brief 荧光状态更改
      */
-    void GlowChanged()SET_TRUE_NODE_UPDATE(m_bGlowChanged)
+    void GlowChanged()
+    {
+        m_pendingLineChanges.glow = true;
+        ShapeChanged();
+    }
+
+    void CaptureFrameProperties() override
+    {
+        ImplSceneGeometry<ILine>::CaptureFrameProperties();
+        m_frameLineChanges = std::exchange(m_pendingLineChanges,LineChanges{});
+    }
 
     /**
      * @brief 构造模型
@@ -38,9 +56,14 @@ protected:
 protected:
     osg::ref_ptr<osg::Vec3Array> m_pPreviousPoints;
     osg::ref_ptr<osg::Vec3Array> m_pNextPoints;
-    bool                       m_bWidthChanged{false};
-    bool                       m_bLineTypeChanged{false};
-    bool                       m_bGlowChanged{false};
+    struct LineChanges
+    {
+        bool width{false};
+        bool type{false};
+        bool glow{false};
+    };
+    LineChanges m_pendingLineChanges;
+    LineChanges m_frameLineChanges;
 };
 
 #endif // CSCENELINE_H

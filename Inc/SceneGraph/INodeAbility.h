@@ -1,6 +1,11 @@
 #ifndef INTERFACE_NODE_ABILITY_HEARDER_H
 #define INTERFACE_NODE_ABILITY_HEARDER_H
 
+#include <memory>
+#include <mutex>
+#include <vector>
+#include <osg/Uniform>
+
 class IFlashAbility;
 class IFlatAbility;
 class ICommonSceneNode;
@@ -11,6 +16,18 @@ class ICommonSceneNode;
 class INodeAbility
 {
 public:
+    virtual ~INodeAbility(){}
+
+    // 帧快照独立保存状态位与参数，提交后不再修改。
+    struct FrameState
+    {
+        unsigned stateBits{};
+        std::vector<osg::ref_ptr<osg::Uniform>> uniforms;
+    };
+
+    virtual std::shared_ptr<const FrameState> CaptureFrame(){return {};}
+    virtual unsigned StateBits() const{return 0;}
+
     /**
      * @brief 更新能力
      */
@@ -27,6 +44,9 @@ public:
      */
     virtual IFlashAbility* AsFlashAbility(){return(nullptr);}
     virtual IFlatAbility* AsFlatAbility(){return(nullptr);}
+
+protected:
+    mutable std::mutex m_abilityMutex;
 };
 
 #endif //INTERFACE_NODE_ABILITY_HEARDER_H

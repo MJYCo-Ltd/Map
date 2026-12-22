@@ -3,76 +3,107 @@
 
 void CFlatAbility::InitAbility()
 {
-    m_pCommonSceneNode->MergeStateSet(FLAT_STATE);
-
-    m_pHoleMatrix = new osg::Uniform(osg::Uniform::FLOAT_MAT4x2,"inVertex",10);
-    m_pHoleNum = new osg::Uniform(osg::Uniform::INT,"polySize");
-    m_pHoleNum->set(0);
-
-    /// 增加
-    m_pCommonSceneNode->AsOsgSceneNode()->GetOsgNode()->getOrCreateStateSet()->addUniform(m_pHoleMatrix);
-    m_pCommonSceneNode->AsOsgSceneNode()->GetOsgNode()->getOrCreateStateSet()->addUniform(m_pHoleNum);
+    {
+        std::lock_guard<std::mutex> lock(m_abilityMutex);
+        if(m_enabled)
+        {
+            return;
+        }
+        m_enabled = true;
+    }
+    AbilityStatusChanged();
 }
 
 void CFlatAbility::RemoveAbility()
 {
-    m_pCommonSceneNode->RemoveStateSet(FLAT_STATE);
+    {
+        std::lock_guard<std::mutex> lock(m_abilityMutex);
+        if(!m_enabled)
+        {
+            return;
+        }
+        m_enabled = false;
+    }
+    AbilityStatusChanged();
 }
 
 void CFlatAbility::UpdateAbility()
 {
     ImplNodeAbility<IFlatAbility>::UpdateAbility();
-    m_pHoleNum->set(int(m_mapId2Hole.size()));
+}
 
-    int nIndex=0;
-    osg::Matrix4x2 tmpMat;
-    for(auto one=m_mapId2Hole.begin();one!=m_mapId2Hole.end();++one,++nIndex)
+unsigned CFlatAbility::StateBits() const
+{
+    std::lock_guard<std::mutex> lock(m_abilityMutex);
+    return m_enabled ? unsigned(FLAT_STATE) : 0u;
+}
+
+std::shared_ptr<const INodeAbility::FrameState> CFlatAbility::CaptureFrame()
+{
+    std::lock_guard<std::mutex> lock(m_abilityMutex);
+    auto frame = std::make_shared<INodeAbility::FrameState>();
+    if(!m_enabled)
     {
-        const FlatArea& rFlatArea = one->second;
-        tmpMat.set(rFlatArea.stLeftUp.dX,rFlatArea.stLeftUp.dY,
-                   rFlatArea.stRightUp.dX,rFlatArea.stRightUp.dY,
-                   rFlatArea.stRightDown.dX,rFlatArea.stRightDown.dY,
-                   rFlatArea.stLeftDown.dX,rFlatArea.stLeftDown.dY);
-        m_pHoleMatrix->setElement(nIndex,tmpMat);
+        return frame;
     }
+    frame->stateBits = FLAT_STATE;
+    osg::ref_ptr<osg::Uniform> matrix =
+            new osg::Uniform(osg::Uniform::FLOAT_MAT4x2,"inVertex",10);
+    osg::ref_ptr<osg::Uniform> count =
+            new osg::Uniform(osg::Uniform::INT,"polySize");
+    count->set(static_cast<int>(m_mapId2Hole.size()));
+    int index = 0;
+    for(const auto& one : m_mapId2Hole)
+    {
+        const FlatArea& area = one.second;
+        osg::Matrix4x2 value;
+        value.set(static_cast<float>(area.stLeftUp.dX),
+                  static_cast<float>(area.stLeftUp.dY),
+                  static_cast<float>(area.stRightUp.dX),
+                  static_cast<float>(area.stRightUp.dY),
+                  static_cast<float>(area.stRightDown.dX),
+                  static_cast<float>(area.stRightDown.dY),
+                  static_cast<float>(area.stLeftDown.dX),
+                  static_cast<float>(area.stLeftDown.dY));
+        matrix->setElement(index++,value);
+    }
+    frame->uniforms.push_back(matrix);
+    frame->uniforms.push_back(count);
+    return frame;
 }
 
 /// 增加洞
 int CFlatAbility::AddHole(const FlatArea &flatArea)
 {
-    if(m_mapId2Hole.size() > 9)
+    int index = 0;
     {
-        return(-1);
-    }
-
-    /// 插入值
-    int nIndex=0;
-    for(;nIndex<9;++nIndex)
-    {
-        if(m_mapId2Hole.end() == m_mapId2Hole.find(nIndex))
+        std::lock_guard<std::mutex> lock(m_abilityMutex);
+        if(m_mapId2Hole.size() >= 10)
         {
-            m_mapId2Hole[nIndex] = flatArea;
-            break;
+            return -1;
+        }
+        for(; index < 10; ++index)
+        {
+            if(m_mapId2Hole.find(index) == m_mapId2Hole.end())
+            {
+                m_mapId2Hole.emplace(index,flatArea);
+                break;
+            }
         }
     }
-
-    m_pCommonSceneNode->AbilityChanged();
-    return nIndex;
+    AbilityStatusChanged();
+    return index;
 }
 
 bool CFlatAbility::RemoveHole(int nIndex)
 {
-    auto findOne = m_mapId2Hole.find(nIndex);
-
-    if(m_mapId2Hole.end() == findOne)
     {
-        return(false);
+        std::lock_guard<std::mutex> lock(m_abilityMutex);
+        if(m_mapId2Hole.erase(nIndex) == 0)
+        {
+            return false;
+        }
     }
-    else
-    {
-        m_mapId2Hole.erase(findOne);
-    }
-
-    m_pCommonSceneNode->AbilityChanged();
-    return(true);
+    AbilityStatusChanged();
+    return true;
 }

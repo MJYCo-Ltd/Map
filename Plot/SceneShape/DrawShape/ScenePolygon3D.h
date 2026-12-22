@@ -9,7 +9,7 @@ class CScenePolygon3D:public ImplSceneGeometry<IPolygon3D>
 public:
     CONSTRUCTOR(CScenePolygon3D,ImplSceneGeometry<IPolygon3D>);
 protected:
-    void HeightChanged()SET_TRUE_SHAPE_UPDATE(m_bHeightChanged)
+    void HeightChanged(){ShapeChanged();}
 
     /**
      * @brief 重写父类方法
@@ -21,8 +21,6 @@ protected:
      * @brief 更新上面的点
      */
     void UpdateTopFaceVertex();
-protected:
-    bool m_bHeightChanged{false};
 };
 
 #endif // CSCENEPOLYGON3D_H

@@ -1,9 +1,13 @@
 ﻿#ifndef CTOOLSELECTOR_H
 #define CTOOLSELECTOR_H
-#include <map>
+#include <algorithm>
 #include <list>
+#include <functional>
 #include <NoQt.h>
 #include <Tool/ITool.h>
+#include <Inner/PluginLoader.h>
+#include <Inner/ThreadSafety/ObserverList.h>
+#include "../IToolBase.h"
 #include "../IToolPub.h"
 
 class IToolBase;
@@ -11,6 +15,8 @@ class CToolSelector:public ITool,public IToolPub
 {
 public:
     CONSTRUCTOR(CToolSelector,ITool)
+
+    ~CToolSelector() override;
 
     /**
      * @brief 注册工具
@@ -40,17 +46,20 @@ public:
      * @brief 点选消息
      */
     void PickID(unsigned int,unsigned int);
-protected:
-    void CreateTool(const std::string &sInterface);
-    void InitType(const std::string &sInterface);
-
+    std::function<void()> CapturePickID(unsigned int unID,unsigned int EventType) const
+    {
+        const auto subscribers = m_listPickMessage.Snapshot();
+        return [subscribers,unID,EventType]()
+        {
+            subscribers.Notify([unID,EventType](PickMessage* observer)
+            {
+                observer->PickID(unID,EventType);
+            });
+        };
+    }
 private:
-    typedef IToolBase* (*pCreateToolFun)(ISceneGraph*,CToolSelector*,const std::string&);
-    typedef bool(*pQueryInterfaceFun)(std::string&);
-
-    std::list<PickMessage*> m_listPickMessage;
-    std::map<std::string,std::string> m_mapTypeDllName;
-    std::map<std::string,pCreateToolFun> m_mapTypeFunc;
+    ObserverList<PickMessage> m_listPickMessage;
+    ScenePlugins::Catalog<pCreateToolFun> m_catalog;
     std::string  m_sCurrentToolID;
     IToolBase *  m_pCurrentTool=nullptr;
 };

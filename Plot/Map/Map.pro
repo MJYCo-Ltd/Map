@@ -13,7 +13,6 @@ HEADERS += \
     Map.h \
     MapLayer.h \
     MapModelLayer.h \
-    MapModifyLayer.h \
     SpaceEnv.h
 
 SOURCES += \
@@ -21,5 +20,4 @@ SOURCES += \
     Map.cpp \
     MapLayer.cpp \
     MapModelLayer.cpp \
-    MapModifyLayer.cpp \
     SpaceEnv.cpp

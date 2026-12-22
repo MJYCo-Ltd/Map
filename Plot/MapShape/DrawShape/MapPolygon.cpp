@@ -1,12 +1,6 @@
 #include "MapPolygon.h"
 
-void CMapPolygon::InitNode()
+bool CMapPolygon::PrepareDependencies()
 {
-    ImplMapSceneGeometry<IMapPolygon>::InitNode();
-
-    m_pDrawPolygon = dynamic_cast<IPolygon*>(m_pSceneGraph->GetPlot()->CreateSceneNode("IPolygon"));
-    if(nullptr != m_pDrawPolygon)
-    {
-        SetGeometry(m_pDrawPolygon);
-    }
+    return PrepareGeometryDependencies("IPolygon",m_pDrawPolygon);
 }

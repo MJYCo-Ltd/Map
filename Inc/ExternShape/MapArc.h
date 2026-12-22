@@ -49,13 +49,13 @@ protected:
      */
     void UpdateNode();
 protected:
-    ScenePos     m_stCenter;
+    ScenePos     m_stCenter{};
     ISceneGraph*  m_pSceneGraph{};
     IMapLine*     m_pMapLine{};
 
     float         m_fRadius{};
-    double        m_dStartAngle;
-    double        m_dEndAngle;
+    double        m_dStartAngle{};
+    double        m_dEndAngle{};
     int           m_nFineness{72};
 };
 

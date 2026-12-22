@@ -21,21 +21,21 @@ public:
      * @brief 设置闪烁颜色
      * @param rColor
      */
-    void SetFlashColor(const SceneColor& rColor)JUDGE_EQUAL_CALL_FUNCTION(rColor,m_stFlahColor,FlashColorChanged)
-    const SceneColor& GetFlashColor()const{return(m_stFlahColor);}
+    void SetFlashColor(const SceneColor& rColor){std::lock_guard<std::mutex> lock(m_propertyMutex);JUDGE_EQUAL_CALL_FUNCTION(rColor,m_stFlahColor,FlashColorChanged)}
+    SceneColor GetFlashColor()const{std::lock_guard<std::mutex> lock(m_propertyMutex);return(m_stFlahColor);}
 
     /**
      * @brief 设置闪烁频率
      * @param nHZ
      */
-    void SetFlashFreq(float fHZ){if(fHZ > 0 && fHZ < 30 && fabs(fHZ - m_fFlashHZ)>1e-7){m_fFlashHZ=fHZ;FlashStatusChanged();}}
-    float  GetFlashFreq(){return(m_fFlashHZ);}
+    void SetFlashFreq(float fHZ){std::lock_guard<std::mutex> lock(m_propertyMutex);if(fHZ > 0 && fHZ < 30 && fabs(fHZ - m_fFlashHZ)>1e-7){m_fFlashHZ=fHZ;FlashStatusChanged();}}
+    float  GetFlashFreq(){std::lock_guard<std::mutex> lock(m_propertyMutex);return(m_fFlashHZ);}
 
     /**
-     * @brief 是否开始闪烁
+     * @brief 是否开始组闪烁；下一帧生效，不影响手工状态或子节点自身闪烁能力
      */
-    void SetFlash(bool bFlash)JUDGE_EQUAL_CALL_FUNCTION(bFlash,m_bFlash,FlashFlashChanged)
-    bool IsFlash(){return(m_bFlash);}
+    void SetFlash(bool bFlash){std::lock_guard<std::mutex> lock(m_propertyMutex);JUDGE_EQUAL_CALL_FUNCTION(bFlash,m_bFlash,FlashFlashChanged)}
+    bool IsFlash(){std::lock_guard<std::mutex> lock(m_propertyMutex);return(m_bFlash);}
 protected:
     virtual ~ISceneFlashGroup(){}
 
@@ -44,7 +44,7 @@ protected:
     virtual void FlashFlashChanged()=0;
 protected:
     bool         m_bFlash{true};
-    SceneColor   m_stFlahColor;
+    SceneColor   m_stFlahColor{1.f,0.f,0.f,1.f};
     float        m_fFlashHZ{1.f};
 };
 

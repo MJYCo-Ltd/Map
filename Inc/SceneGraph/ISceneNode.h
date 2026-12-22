@@ -2,6 +2,7 @@
 #define INTERFACE_SCENE_NODE_HEARDER_H
 
 #include <SceneGraph/SceneType.h>
+#include <mutex>
 
 class ISceneGraph;
 class IMap;
@@ -28,6 +29,7 @@ class IMapSceneNode;
  */
 class ISceneNode
 {
+    friend class CMapNodeFactory;
 public:
     CONSTRUCTOR(ISceneNode,m_pSceneGraph)
 
@@ -40,8 +42,38 @@ public:
     /**
      * @brief 设置节点可见
      */
-    void SetVisible(bool bVisible) JUDGE_EQUAL_CALL_FUNCTION(bVisible,m_bVisible,VisibleChanged)
-    bool IsVisible() const{return(m_bVisible);}
+    void SetVisible(bool bVisible)
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_propertyMutex);
+            if(m_bVisible == bVisible)
+            {
+                return;
+            }
+            m_bVisible = bVisible;
+            VisibleChanged();
+        }
+        // 附着通知保持同步，但不得在属性锁内调用其他业务对象。
+        std::unique_lock<std::mutex> lock(m_propertyMutex);
+        ++m_visibleRevision;
+        if(m_visibleNotifying) return;
+        m_visibleNotifying = true;
+        for(;;)
+        {
+            const auto revision = m_visibleRevision;
+            const bool visible = m_bVisible;
+            lock.unlock();
+            NotifyVisibleChanged(visible);
+            lock.lock();
+            if(revision == m_visibleRevision) break;
+        }
+        m_visibleNotifying = false;
+    }
+    bool IsVisible() const
+    {
+        std::lock_guard<std::mutex> lock(m_propertyMutex);
+        return m_bVisible;
+    }
 
     /**
      * @brief 转换成想要的类型
@@ -65,10 +97,14 @@ public:
 protected:
     virtual ~ISceneNode(){}
     virtual void VisibleChanged()=0;
+    virtual void NotifyVisibleChanged(bool){}
 
 protected:
+    mutable std::mutex m_propertyMutex;
     ISceneGraph* m_pSceneGraph{};
     bool         m_bVisible{true};
+    bool         m_visibleNotifying{false};
+    unsigned long long m_visibleRevision{};
 };
 
 #endif

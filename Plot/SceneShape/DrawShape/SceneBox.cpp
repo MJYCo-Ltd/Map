@@ -2,7 +2,7 @@
 
 void CSceneBox::UpdateShape()
 {
-    double dy(m_dYXRatio),dz(m_dZXRatio);
+    double dy(m_frameProperties.m_dYXRatio),dz(m_frameProperties.m_dZXRatio);
 
     m_pVertexArray->at(0).set(-1.f,-dy,dz);
     m_pNormals->at(0).set(-1.f,-dy,dz);

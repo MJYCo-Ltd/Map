@@ -2,7 +2,8 @@
 #define IMPL_SCENE_GEOMETRY_H
 
 #include <Inner/ImplSceneShape.hpp>
-#include <Inner/ThreadSafety/SafetyList.h>
+#include <Plot/SceneShape/IGeometry.h>
+#include <vector>
 
 /**
  *  实现ISceneGeomerty所有的接口
@@ -13,19 +14,40 @@ class ImplSceneGeometry:public ImplSceneShape<T>
 public:
     CONSTRUCTOR(ImplSceneGeometry,ImplSceneShape<T>)
 
+    ~ImplSceneGeometry() override
+    {
+        ImplSceneGeometry<T>::PrepareForRemoval();
+    }
+
+    void PrepareForRemoval() override
+    {
+        this->BeginRemoval();
+        if(this->m_bRemovalPrepared)
+        {
+            return;
+        }
+        this->CloseDealPoint();
+        ImplSceneShape<T>::PrepareForRemoval();
+    }
+
     /**
      * @brief增加一个点
      */
     void AddPoint(int nIndex, const ScenePos &rScenePos)
     {
-        m_listAllPos.Add(nIndex,rScenePos);
-        NeedUpdate();
+        std::lock_guard<std::mutex> lock(this->m_propertyMutex);
+        const size_t index = nIndex <= 0 ? 0 :
+            (static_cast<size_t>(nIndex) < m_allPoints.size() ?
+                 static_cast<size_t>(nIndex) : m_allPoints.size());
+        m_allPoints.insert(m_allPoints.begin()+index,rScenePos);
+        PointsChanged();
     }
 
     void AddPoint(const ScenePos& rScenePos)
     {
-        m_listAllPos.Add(rScenePos);
-        NeedUpdate();
+        std::lock_guard<std::mutex> lock(this->m_propertyMutex);
+        m_allPoints.push_back(rScenePos);
+        PointsChanged();
     }
 
     /**
@@ -34,13 +56,14 @@ public:
      */
     bool RemovePoint(int nIndex)
     {
-        if(nIndex<0 || nIndex >= m_listAllPos.Size())
+        std::lock_guard<std::mutex> lock(this->m_propertyMutex);
+        if(nIndex<0 || static_cast<size_t>(nIndex) >= m_allPoints.size())
         {
             return(false);
         }
 
-        m_listAllPos.RemoveIndex(nIndex);
-        NeedUpdate();
+        m_allPoints.erase(m_allPoints.begin()+nIndex);
+        PointsChanged();
         return(true);
     }
 
@@ -50,13 +73,14 @@ public:
      */
     bool UpdatePoint(int nIndex, const ScenePos &rPos)
     {
-        if(nIndex<0 || nIndex >= m_listAllPos.Size())
+        std::lock_guard<std::mutex> lock(this->m_propertyMutex);
+        if(nIndex<0 || static_cast<size_t>(nIndex) >= m_allPoints.size())
         {
             return(false);
         }
 
-        m_listAllPos.Update(nIndex,rPos);
-        NeedUpdate();
+        m_allPoints[nIndex] = rPos;
+        PointsChanged();
         return(true);
     }
 
@@ -65,15 +89,13 @@ public:
      */
     void SetMultPos(const std::vector<ScenePos> & vAllPoints)
     {
-        if(vAllPoints.size() < 1)
+        std::lock_guard<std::mutex> lock(this->m_propertyMutex);
+        if(vAllPoints.empty() && m_allPoints.empty())
         {
-            Clear();
+            return;
         }
-        else
-        {
-            m_listAllPos.Update(vAllPoints);
-            NeedUpdate();
-        }
+        m_allPoints = vAllPoints;
+        PointsChanged();
     }
 
     /**
@@ -82,10 +104,8 @@ public:
      */
     std::vector<ScenePos> GetMulPos() const
     {
-        std::vector<ScenePos> vTempPos;
-        m_listAllPos.Get(vTempPos);
-
-        return(vTempPos);
+        std::lock_guard<std::mutex> lock(this->m_propertyMutex);
+        return m_allPoints;
     }
 
     /**
@@ -94,24 +114,22 @@ public:
      */
     int GetCount()const
     {
-        return(m_listAllPos.Size());
+        std::lock_guard<std::mutex> lock(this->m_propertyMutex);
+        return static_cast<int>(m_allPoints.size());
     }
 
     /**
      * @brief GetPoint
      * @return
      */
-    const ScenePos& GetPoint(int nIndex) const
+    ScenePos GetPoint(int nIndex) const
     {
-        static ScenePos s_Pos;
-        if(nIndex<0 || nIndex >= m_listAllPos.Size())
+        std::lock_guard<std::mutex> lock(this->m_propertyMutex);
+        if(nIndex<0 || static_cast<size_t>(nIndex) >= m_allPoints.size())
         {
-            memset(&s_Pos,0,sizeof(s_Pos));
-
-            return(s_Pos);
+            return ScenePos();
         }
-        m_listAllPos.Get(nIndex,s_Pos);
-        return(s_Pos);
+        return m_allPoints[nIndex];
     }
 
     /**
@@ -119,18 +137,47 @@ public:
      */
     void Clear()
     {
-        if(0 != m_listAllPos.Size())
+        std::lock_guard<std::mutex> lock(this->m_propertyMutex);
+        if(!m_allPoints.empty())
         {
-            m_listAllPos.Clear();
-            NeedUpdate();
+            m_allPoints.clear();
+            PointsChanged();
         }
     }
-protected:
 
     /**
      * @brief 外部调用强制更新
      */
-    void NeedUpdate() SET_TRUE_SHAPE_UPDATE(m_bCountChanged)
+    void NeedUpdate()
+    {
+        std::lock_guard<std::mutex> lock(this->m_propertyMutex);
+        PointsChanged();
+    }
+
+protected:
+    void PointsChanged()
+    {
+        m_bCountChanged = true;
+        this->ShapeChanged();
+    }
+
+    void CaptureFrameProperties() override
+    {
+        ImplSceneShape<T>::CaptureFrameProperties();
+        m_frameCountChanged = std::exchange(m_bCountChanged,false);
+        if(m_frameDealPointRegistration != T::m_dealPointRegistration)
+        {
+            m_frameDealPointRegistration = T::m_dealPointRegistration;
+            m_frameDealPoint = m_frameDealPointRegistration ?
+                        std::make_shared<ObserverList<DealPoint>::Batch>(
+                            m_frameDealPointRegistration->Snapshot()) : nullptr;
+            m_frameCountChanged = true;
+        }
+        if(m_frameCountChanged)
+        {
+            m_framePoints = m_allPoints;
+        }
+    }
 
     /**
      * @brief 更新点信息
@@ -138,17 +185,24 @@ protected:
     virtual void UpdateVetrix()
     {
         int nIndex{0};
-        std::vector<ScenePos> vSourcePos;
+        const std::vector<ScenePos>& vSourcePos = m_framePoints;
 
-        if(nullptr != T::m_pDealPoint)
+        if(m_frameDealPoint)
         {
             /// 首先通知形状更改，查看是否需要进行修改
-            T::m_pDealPoint->ShapeChanged();
-
-            m_listAllPos.Get(vSourcePos);
+            m_frameDealPoint->Notify([](DealPoint* point)
+            {
+                point->ShapeChanged();
+            });
 
             std::vector<ScenePos> vAllConverdPos(vSourcePos.size());
-            if(T::m_pDealPoint->Conversion(vSourcePos,vAllConverdPos))
+            bool converted = false;
+            m_frameDealPoint->Notify([&](DealPoint* point)
+            {
+                converted = point->Conversion(vSourcePos,vAllConverdPos);
+            });
+            if(converted &&
+               vAllConverdPos.size() == vSourcePos.size())
             {
                 ImplSceneShape<T>::m_pVertexArray->resize(vSourcePos.size());
                 ImplSceneShape<T>::m_pNormals->resize(vSourcePos.size());
@@ -169,7 +223,6 @@ protected:
 
         /// 不更改的
         {
-            m_listAllPos.Get(vSourcePos);
             ImplSceneShape<T>::m_pVertexArray->resize(vSourcePos.size());
             ImplSceneShape<T>::m_pNormals->resize(vSourcePos.size());
             osg::Vec3 vPos;
@@ -186,20 +239,22 @@ protected:
 
     void UpdateShape()
     {
-        if(m_bCountChanged)
+        if(m_frameCountChanged)
         {
             UpdateVetrix();
             if(m_pDrawArrays.valid())
             {
                 m_pDrawArrays->setCount(ImplSceneShape<T>::m_pVertexArray->size());
             }
-
-            m_bCountChanged=false;
         }
     }
 protected:
     bool                     m_bCountChanged{false};
-    CSafetyList<ScenePos>    m_listAllPos;
+    bool                     m_frameCountChanged{false};
+    std::vector<ScenePos>     m_allPoints;
+    std::vector<ScenePos>     m_framePoints;
+    std::shared_ptr<ObserverList<DealPoint>> m_frameDealPointRegistration;
+    std::shared_ptr<ObserverList<DealPoint>::Batch> m_frameDealPoint;
     osg::ref_ptr<osg::DrawArrays> m_pDrawArrays;
 };
 

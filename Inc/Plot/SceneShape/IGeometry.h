@@ -3,6 +3,8 @@
 #include <vector>
 #include <list>
 #include <Plot/SceneShape/IShape.h>
+#include <Inner/ThreadSafety/ObserverList.h>
+#include <memory>
 
 /**
  * @brief 点的位置处理器
@@ -29,6 +31,8 @@ class IGeometry:public IShape
 {
 public:
     CONSTRUCTOR(IGeometry,IShape)
+
+    using DealPointBinding = std::shared_ptr<ObserverList<DealPoint>>;
 
     /**
      * @brief 增加点
@@ -65,7 +69,7 @@ public:
      * @attention 如果返回 0,0,0 切记检查是否越界
      * @return
      */
-    virtual const ScenePos& GetPoint(int)const=0;
+    virtual ScenePos GetPoint(int)const=0;
 
     /**
      * @brief 清空所有的点
@@ -84,13 +88,88 @@ public:
      */
     void SetDealPoint(DealPoint* pDealPoin)
     {
-        m_pDealPoint=pDealPoin;
+        BindDealPoint(pDealPoin);
+    }
+
+    /**
+     * @brief 返回本次登记身份；处理器所有者销毁前须撤销该登记
+     */
+    DealPointBinding BindDealPoint(DealPoint* pDealPoint)
+    {
+        DealPointBinding previous;
+        DealPointBinding current;
+        {
+            std::lock_guard<std::mutex> lock(m_propertyMutex);
+            if(m_dealPointClosed)
+            {
+                return {};
+            }
+            if(m_pDealPoint == pDealPoint)
+            {
+                return m_dealPointRegistration;
+            }
+            if(pDealPoint != nullptr)
+            {
+                current = std::make_shared<ObserverList<DealPoint>>();
+                current->Add(pDealPoint);
+            }
+            previous = std::move(m_dealPointRegistration);
+            m_dealPointRegistration = current;
+            m_pDealPoint = pDealPoint;
+            ShapeChanged();
+        }
+        // 不能持属性锁等待转换回调；旧帧保留的登记同时失效。
+        if(previous)
+        {
+            previous->Close();
+        }
+        return current;
+    }
+
+    /**
+     * @brief 只清理指定登记，已替换的新处理器保持不变
+     */
+    void ClearDealPoint(const DealPointBinding& binding)
+    {
+        if(!binding)
+        {
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(m_propertyMutex);
+            if(m_dealPointRegistration == binding)
+            {
+                m_dealPointRegistration.reset();
+                m_pDealPoint = nullptr;
+                ShapeChanged();
+            }
+        }
+        // 即使已被其他登记替换，也须等待本次登记的在途回调。
+        binding->Close();
     }
 
 protected:
-    virtual ~IGeometry(){}
+    virtual ~IGeometry(){CloseDealPoint();}
+
+    void CloseDealPoint()
+    {
+        DealPointBinding previous;
+        {
+            std::lock_guard<std::mutex> lock(m_propertyMutex);
+            m_dealPointClosed = true;
+            m_pDealPoint = nullptr;
+            previous = std::move(m_dealPointRegistration);
+        }
+        if(previous)
+        {
+            previous->Close();
+        }
+    }
+
 protected:
     DealPoint* m_pDealPoint{};
+    DealPointBinding m_dealPointRegistration;
+    bool m_dealPointClosed{false};
 };
 
 #endif//INTERFACE_POLYGON_HEARDER_H

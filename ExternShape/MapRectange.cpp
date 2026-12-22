@@ -1,6 +1,7 @@
 ﻿#include <SceneGraph/ISceneGraph.h>
 #include <Plot/IPlot.h>
 #include <ExternShape/MapRectange.h>
+#include <Plot/NodeCreate.h>
 
 CMapRectange::CMapRectange(ISceneGraph *pSceneGraph):
     m_pSceneGraph(pSceneGraph)
@@ -29,17 +30,21 @@ void CMapRectange::SetPos2(const ScenePos &pos)
 }
 void CMapRectange::SetColor(const SceneColor& color)
 {
+    if(!m_pPolygon)
+        return;
     m_pPolygon->GetDrawPolygon()->SetColor(color);
 }
 /// 初始化节点
 void CMapRectange::InitNode()
 {
-    m_pPolygon = dynamic_cast<IMapPolygon*>(m_pSceneGraph->GetPlot()->CreateSceneNode("IMapPolygon"));
+    m_pPolygon = PlotCreate::Node<IMapPolygon>(m_pSceneGraph ? m_pSceneGraph->GetPlot() : nullptr,"IMapPolygon");
 }
 
 /// 更新节点
 void CMapRectange::UpdateNode()
 {
+    if(!m_pPolygon)
+        return;
     ScenePos tPos_2,tPos_4;
     if(m_stPos1.dX < m_stPos2.dX)
     {

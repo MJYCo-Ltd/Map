@@ -5,7 +5,7 @@
 /// 更新图形
 void CSceneCone::UpdateShape()
 {
-    double dR = tan(m_dAngle*DD2R);
+    double dR = tan(m_frameProperties.m_dAngle*DD2R);
     static const double * pCos = CMathCommon::GetInstance()->GetCos();
     static const double* pSin = CMathCommon::GetInstance()->GetSin();
 

@@ -6,6 +6,7 @@
 #include <ExternShape/MapPlaceNode.h>
 #include <Plot/Common/ISceneAttitudeGroup.h>
 #include <Plot/Common/ISceneScaleGroup.h>
+#include <Plot/NodeCreate.h>
 CPlaceNode::CPlaceNode(ISceneGraph *pSceneGraph):m_pSceneGraph(pSceneGraph)
 {
     InitNode();
@@ -13,6 +14,8 @@ CPlaceNode::CPlaceNode(ISceneGraph *pSceneGraph):m_pSceneGraph(pSceneGraph)
 
 void CPlaceNode::SetPos(double fLon, double fLat,double dHeight)
 {
+    if(!m_pLocation)
+        return;
     ScenePos pos;
     pos.dX = fLon;
     pos.dY = fLat;
@@ -22,16 +25,20 @@ void CPlaceNode::SetPos(double fLon, double fLat,double dHeight)
 
 const ScenePos CPlaceNode::GetPos()
 {
-    return(m_pLocation->GeoPos());
+    return(m_pLocation ? m_pLocation->GeoPos() : ScenePos());
 }
 
 void CPlaceNode::SetText(const std::string &sTextInfo)
 {
+    if(!m_pLabel)
+        return;
     m_pLabel->SetText(sTextInfo);
 }
 
 void CPlaceNode::SetAttitude(const SceneAttitude & attitude)
 {
+    if(!m_pAttitudeGroup)
+        return;
     m_pAttitudeGroup->SetAttitude(attitude);
 }
 
@@ -42,7 +49,8 @@ void CPlaceNode::SetColor(const SceneColor &rColor)
         CreateImage();
     }
     //m_pLabel->SetFontFillColor(rColor);
-    m_pImage->SetColor(rColor);
+    if(m_pImage)
+        m_pImage->SetColor(rColor);
 }
 
 void CPlaceNode::SetQImage(const QImage & image)
@@ -52,7 +60,8 @@ void CPlaceNode::SetQImage(const QImage & image)
         CreateImage();
     }
 
-    m_pImage->SetQImage(image);
+    if(m_pImage)
+        m_pImage->SetQImage(image);
 }
 
 void CPlaceNode::SetImagePath(const std::string &sPath)
@@ -62,7 +71,8 @@ void CPlaceNode::SetImagePath(const std::string &sPath)
         CreateImage();
     }
 
-    m_pImage->SetImagePath(sPath);
+    if(m_pImage)
+        m_pImage->SetImagePath(sPath);
 }
 
 void CPlaceNode::SetImageSize(const SceneImageSize &stSize)
@@ -72,6 +82,8 @@ void CPlaceNode::SetImageSize(const SceneImageSize &stSize)
         CreateImage();
     }
 
+    if(!m_pImage)
+        return;
     m_pImage->SetImageSize(stSize);
     ScenePixelOffset spOffset;
     spOffset.sHeight=0;
@@ -81,47 +93,70 @@ void CPlaceNode::SetImageSize(const SceneImageSize &stSize)
 
 void CPlaceNode::SetCanPick(bool flag)
 {
+    if(!m_pScaleGroup)
+        return;
     m_pScaleGroup->SetCanPick(flag);
 
 }
 
 unsigned int CPlaceNode::PickID()
 {
-    return  m_pScaleGroup->PickID();;
+    return m_pScaleGroup ? m_pScaleGroup->PickID() : 0;
 }
 
 void CPlaceNode::InitNode()
 {
-    m_pAttitudeGroup = m_pSceneGraph->GetPlot()->CreateSceneGroup(ATTITUDE_GROUP)->AsSceneAttitudeGroup();
-    m_pScaleGroup = m_pSceneGraph->GetPlot()->CreateSceneGroup(SCALE_GROUP)->AsSceneScaleGroup();
-    m_pScaleGroup->SetAutoScal(true);
-    m_pAttitudeGroup->AddSceneNode(m_pScaleGroup);
-    m_pLocation = dynamic_cast<IMapLocation*>(m_pSceneGraph->GetPlot()->CreateSceneNode("IMapLocation"));
+    auto plot = m_pSceneGraph ? m_pSceneGraph->GetPlot() : nullptr;
+    auto attitudeGroup = PlotCreate::Group<ISceneAttitudeGroup>(plot,ATTITUDE_GROUP);
+    auto scaleGroup = PlotCreate::Group<ISceneScaleGroup>(plot,SCALE_GROUP);
+    auto location = PlotCreate::Node<IMapLocation>(plot,"IMapLocation");
+    auto label = PlotCreate::Node<ILabel>(plot,"ILabel");
+    if(!attitudeGroup || !scaleGroup || !location || !label)
+        return;
 
-    m_pLocation->SetSceneNode(m_pAttitudeGroup);
+    scaleGroup->SetAutoScal(true);
+    label->SetFontSize(14);
+    label->SetFont("Fonts/msyh.ttf");
+    label->AlwasOnTop(true);
+    if(!attitudeGroup->AddSceneNode(scaleGroup))
+        return;
+    if(!attitudeGroup->AddSceneNode(label))
+    {
+        attitudeGroup->RemoveSceneNode(scaleGroup);
+        return;
+    }
+    location->SetSceneNode(attitudeGroup);
+    if(location->SceneNode() != attitudeGroup)
+    {
+        location->SetSceneNode(nullptr);
+        attitudeGroup->RemoveSceneNode(label);
+        attitudeGroup->RemoveSceneNode(scaleGroup);
+        return;
+    }
 
-//    m_pSceneScreenGroup = m_pSceneGraph->GetPlot()->CreateSceneGroup(SCREEN_GROUP)->AsSceneScreenGroup();
-//    m_pAttitudeGroup->AddSceneNode(m_pSceneScreenGroup);
-
-    m_pLabel = dynamic_cast<ILabel*>(m_pSceneGraph->GetPlot()->CreateSceneNode("ILabel"));
-    m_pLabel->SetFontSize(14);
-    m_pLabel->SetFont("Fonts/msyh.ttf");
-    m_pLabel->AlwasOnTop(true);
-    m_pAttitudeGroup->AddSceneNode(m_pLabel);
-
+    m_pAttitudeGroup = attitudeGroup;
+    m_pScaleGroup = scaleGroup;
+    m_pLabel = label;
+    m_pLocation = location;
 }
 
 void CPlaceNode::CreateImage()
 {
-    m_pImage=dynamic_cast<IImage*>(m_pSceneGraph->GetPlot()->CreateSceneNode("IImage"));
+    if(!m_pLocation || m_pImage)
+        return;
+    auto image = PlotCreate::Node<IImage>(m_pSceneGraph->GetPlot(),"IImage");
+    if(!image)
+        return;
     //m_pImage->OpenCull(false);
     SceneImageSize size;
     size.unHeight=10;
     size.unWidth=10;
     size.bOutSet=true;
-    m_pImage->SetImageSize(size);
-    m_pImage->AlwasOnTop(true);
-    m_pScaleGroup->AddSceneNode(m_pImage);
+    image->SetImageSize(size);
+    image->AlwasOnTop(true);
+    if(!m_pScaleGroup->AddSceneNode(image))
+        return;
+    m_pImage = image;
 //    ScenePixelOffset spOffset;
 //    spOffset.sHeight=0;
 //    spOffset.sWidth=16;

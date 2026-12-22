@@ -21,17 +21,29 @@ QtOsgWindow::QtOsgWindow(QThread *pThread, int nType)
 QtOsgWindow::~QtOsgWindow()
 {
     killTimer(m_nTimerID);
-    context()->makeCurrent(this);
-    delete m_pProgram;
-    delete m_pVao;
-    context()->doneCurrent();
+    ConnectRender(nullptr);
+    m_pFBOWindow = nullptr;
+    if(context())
+    {
+        context()->makeCurrent(this);
+        delete m_pProgram;
+        delete m_pVao;
+        context()->doneCurrent();
+    }
 }
 
 /// 设置渲染类
 void QtOsgWindow::ConnectRender(QtRender *pRender)
 {
+    if(m_pOsgRender)
+    {
+        disconnect(m_pOsgRender,nullptr,this,nullptr);
+    }
     m_pOsgRender = pRender;
-    connect(m_pOsgRender,&QtRender::RenderAFrame,this,&QtOsgWindow::UpdateTexture);
+    if(m_pOsgRender)
+    {
+        connect(m_pOsgRender,&QtRender::RenderAFrame,this,&QtOsgWindow::UpdateTexture);
+    }
 }
 
 void QtOsgWindow::SetFBOWindow(QtFBOWindow *pFBOWindow)
@@ -57,12 +69,20 @@ void QtOsgWindow::ChangeTimer(int nTimer)
 /// 引擎渲染成功返回的纹理
 void QtOsgWindow::UpdateTexture()
 {
+    if(!m_pFBOWindow || m_pFBOWindow->IsClosing())
+    {
+        return;
+    }
     m_unTextureID = m_pFBOWindow->GetFBOTextureID();
     m_bUpdate = true;
 }
 
 void QtOsgWindow::initializeGL()
 {
+    if(!m_pFBOWindow || !m_pOsgRender)
+    {
+        return;
+    }
     /// 初始化设备上下文
     context()->doneCurrent();
     m_pFBOWindow->InitContext(context());
@@ -93,7 +113,7 @@ void QtOsgWindow::initializeGL()
 /// 绘制Graphics的背景
 void QtOsgWindow::paintUnderGL()
 {
-    if(0 != m_unTextureID)
+    if(m_pFBOWindow && m_pOsgRender && 0 != m_unTextureID)
     {
         QOpenGLFunctions *f = context()->functions();
         f->glViewport(0,0,this->width() * this->devicePixelRatio(), this->height() * this->devicePixelRatio());
@@ -142,7 +162,10 @@ void QtOsgWindow::keyReleaseEvent(QKeyEvent *event)
 
 void QtOsgWindow::resizeEvent(QResizeEvent *event)
 {
-    QCoreApplication::postEvent(m_pOsgRender, new RenderResize(m_pFBOWindow,event->size()));
+    if(m_pOsgRender && m_pFBOWindow)
+    {
+        QCoreApplication::postEvent(m_pOsgRender, new RenderResize(m_pFBOWindow,event->size()));
+    }
     QOpenGLWindow::resizeEvent(event);
 }
 

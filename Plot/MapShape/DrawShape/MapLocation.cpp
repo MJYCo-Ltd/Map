@@ -1,43 +1,103 @@
 #include <Inner/OsgExtern/OsgExtern.h>
 #include "MapLocation.h"
+#include <cmath>
+
+CMapLocation::~CMapLocation()
+{
+    CMapLocation::PrepareForRemoval();
+}
+
+void CMapLocation::PrepareForRemoval()
+{
+    BeginRemoval();
+    if(m_bRemovalPrepared)
+    {
+        return;
+    }
+    SetSceneNode(nullptr);
+    ImplMapSceneNode<IMapLocation>::PrepareForRemoval();
+}
 
 /// 更新地图节点
 void CMapLocation::SetSceneNode(ISceneNode *pNode)
 {
-    if(nullptr != m_pSceneNode)
+    if(pNode != nullptr && GetLifetime().expired())
     {
-        DelNode(m_pGeoTransform.get(),m_pSceneNode->AsOsgSceneNode()->GetRealNode());
+        return;
     }
-
     /// 如果两者不是同一个渲染器,则返回
-    if (pNode->GetBoundSceneGraph() != m_pSceneGraph)
+    if(pNode != nullptr && pNode->GetBoundSceneGraph() != m_pSceneGraph)
     {
         return;
     }
 
-    m_pSceneNode = pNode;
+    std::weak_ptr<void> lifetime;
+    osg::ref_ptr<osg::Node> nextNode;
+    if(pNode != nullptr)
+    {
+        auto node = pNode->AsOsgSceneNode();
+        if(node == nullptr)
+        {
+            return;
+        }
+        lifetime = node->GetLifetime();
+        nextNode = node->GetRealNode();
+        if(lifetime.expired() || !nextNode.valid())
+        {
+            return;
+        }
+    }
 
-    AddNode(m_pGeoTransform.get(),pNode->AsOsgSceneNode()->GetRealNode());
+    // 旧业务对象可能已销毁，只通过 OSG 弱引用解除旧挂载。
+    osg::ref_ptr<osg::Node> previousNode;
+    if(m_sceneOsgNode.lock(previousNode))
+    {
+        DelNode(m_pGeoTransform.get(),previousNode.get());
+    }
+
+    m_pSceneNode = pNode;
+    m_sceneNodeLifetime = lifetime;
+    m_sceneOsgNode = nextNode.get();
+
+    if(nextNode.valid())
+    {
+        AddNode(m_pGeoTransform.get(),nextNode.get());
+    }
 }
 
 void CMapLocation::UpdateMapNode()
 {
     ImplMapSceneNode<IMapLocation>::UpdateMapNode();
-
-    /// 转换到
-    ReCalculatMatrix();
+    m_bRecalculateMatrix = true;
 }
 
-/// 更新
-void CMapLocation::FrameCall()
+void CMapLocation::CaptureFrameProperties()
 {
-    if(m_bPosChanged)
+    ImplMapSceneNode<IMapLocation>::CaptureFrameProperties();
+    m_framePosChanged = m_bPosChanged;
+    m_bPosChanged = false;
+    if(m_framePosChanged)
     {
-        ReCalculatMatrix();
-        m_bPosChanged = false;
+        m_frameGeoPos = m_stGeoPos;
     }
+}
 
-    ImplMapSceneNode<IMapLocation>::FrameCall();
+/// 位置、换图、地形及瓦片变化在本帧只计算一次。
+void CMapLocation::ApplyMapFrameProperties()
+{
+    if(m_framePosChanged)
+    {
+        m_framePosChanged = false;
+        m_pGeoPoint.set(IOsgMapSceneNode::s_pWGS84,
+                       m_frameGeoPos.dX,m_frameGeoPos.dY,m_frameGeoPos.dZ,
+                       osgEarth::ALTMODE_ABSOLUTE);
+        m_bRecalculateMatrix = true;
+    }
+    if(m_bRecalculateMatrix)
+    {
+        m_bRecalculateMatrix = false;
+        ReCalculatMatrix();
+    }
 }
 
 /// 初始化节点
@@ -51,41 +111,84 @@ void CMapLocation::InitNode()
 /// 位置更改
 void CMapLocation::PosChanged()
 {
-    if(!m_pGeoPoint.isValid())
-    {
-        m_pGeoPoint.set(IOsgMapSceneNode::s_pWGS84,m_stGeoPos.dX,m_stGeoPos.dY,m_stGeoPos.dZ,osgEarth::ALTMODE_ABSOLUTE);
-    }
-    else
-    {
-        m_pGeoPoint.x() = m_stGeoPos.dX;
-        m_pGeoPoint.y() = m_stGeoPos.dY;
-        m_pGeoPoint.z() = m_stGeoPos.dZ;
-    }
-
     m_bPosChanged = true;
     NodeChanged();
 }
 
 void CMapLocation::TerrainTypeChanged()
 {
+    ImplMapSceneNode<IMapLocation>::TerrainTypeChanged();
+}
+
+void CMapLocation::UpdateTrerrain()
+{
+    m_bRecalculateMatrix = true;
+}
+
+void CMapLocation::TileDataChanged(const osgEarth::TileKey& key)
+{
+    if(m_frameTerrainType != ABSOLUTE_TERRAIN && m_pGeoPoint.isValid() &&
+       key.getExtent().contains(m_pGeoPoint.x(), m_pGeoPoint.y(),
+                                IOsgMapSceneNode::s_pWGS84.get()))
+    {
+        m_bRecalculateMatrix = true;
+    }
+}
+
+osg::Node::NodeMask CMapLocation::VisibleNodeMask() const
+{
+    return m_bCoordinatesValid ?
+                ImplMapSceneNode<IMapLocation>::VisibleNodeMask() : 0;
 }
 
 ///重新计算矩阵
 void CMapLocation::ReCalculatMatrix()
 {
-    if (!IOsgMapSceneNode::s_mapMapSRS[m_pSceneGraph]->isEquivalentTo(m_pGeoPoint.getSRS()))
+    const auto state = ReadMapState(m_pSceneGraph->GetMap());
+    m_bCoordinatesValid = false;
+    UpdateNodeMask();
+    if(!m_pGeoTransform.valid() || !state.node.valid() || !state.srs.valid() ||
+       !m_pGeoPoint.isValid() || !std::isfinite(m_pGeoPoint.x()) ||
+       !std::isfinite(m_pGeoPoint.y()) || !std::isfinite(m_pGeoPoint.z()) ||
+       m_pGeoPoint.y() < -90.0 || m_pGeoPoint.y() > 90.0)
     {
-        osgEarth::GeoPoint p = m_pGeoPoint.transform(IOsgMapSceneNode::s_mapMapSRS[m_pSceneGraph].get());
-
-        osg::Matrixd local2world;
-        p.createLocalToWorld( local2world );
-        m_pGeoTransform->setMatrix(local2world);
+        return;
     }
-    else
+
+    osgEarth::GeoPoint source = m_pGeoPoint;
+    if(m_frameTerrainType != ABSOLUTE_TERRAIN)
     {
-        osg::Matrixd local2world;
-
-        m_pGeoPoint.createLocalToWorld(local2world );
-        m_pGeoTransform->setMatrix(local2world);
+        double height = 0.0;
+        if(state.terrain.valid())
+        {
+            double terrainHeight = 0.0;
+            if(state.terrain->getHeight(IOsgMapSceneNode::s_pWGS84.get(),
+                                       source.x(), source.y(), &terrainHeight) &&
+               std::isfinite(terrainHeight))
+            {
+                height = terrainHeight;
+            }
+        }
+        source.z() = height + (m_frameTerrainType == RELATIVE_TERRAIN ? source.z() : 0.0);
     }
+
+    osgEarth::GeoPoint point = source.transform(state.srs.get());
+    osg::Matrixd local2world;
+    if(!point.isValid() || !point.createLocalToWorld(local2world))
+    {
+        return;
+    }
+    for(int row = 0; row < 4; ++row)
+    {
+        for(int column = 0; column < 4; ++column)
+        {
+            if(!std::isfinite(local2world(row, column)))
+            {
+                return;
+            }
+        }
+    }
+    m_pGeoTransform->setMatrix(local2world);
+    m_bCoordinatesValid = true;
+    UpdateNodeMask();
 }

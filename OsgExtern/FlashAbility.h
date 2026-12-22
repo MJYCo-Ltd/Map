@@ -11,31 +11,27 @@ public:
     /**
      * @brief 初始化能力
      */
-    void InitAbility();
+    void InitAbility() override;
 
     /**
      * @brief 移除能力
      */
-    void RemoveAbility();
+    void RemoveAbility() override;
 
     /**
      * @brief 更新能力
      */
-    void UpdateAbility();
+    void UpdateAbility() override;
+
+    std::shared_ptr<const INodeAbility::FrameState> CaptureFrame() override;
+    unsigned StateBits() const override;
 protected:
-    void FlashStatusChanged()SET_TRUE_ABILITY_UPDATE(m_bStatusChanged)
-    void FlashColorChanged()SET_TRUE_ABILITY_UPDATE(m_bColorChanged)
-    void FlashFlashChanged()SET_TRUE_ABILITY_UPDATE(m_bFlashChanged)
+    void FlashStatusChanged() override{AbilityStatusChanged();}
+    void FlashColorChanged() override{AbilityStatusChanged();}
+    void FlashFlashChanged() override{AbilityStatusChanged();}
 protected:
-    osg::ref_ptr<osg::Uniform>             m_pFlashStartTime;
-    osg::ref_ptr<osg::Uniform>             m_pFlashDurTime;
-    osg::ref_ptr<osg::Uniform>             m_pFlashIntervalTime;
-    osg::ref_ptr<osg::Uniform>             m_pFlashColor;
-    osg::ref_ptr<osg::StateSet>            m_pOldStateSet;
-    osg::observer_ptr<osg::StateSet>       m_pFlashStateSet;
-    bool m_bStatusChanged{false};
-    bool m_bColorChanged{false};
-    bool m_bFlashChanged{false};
+    float m_flashStartTime{};
+    bool m_bStartTimeSet{false};
 };
 
 #endif // CFLASHABILITY_H

@@ -11,9 +11,9 @@ public:
     CONSTRUCTOR(CMapLine,ImplMapSceneGeometry<IMapLine>)
 
     /**
-     * @brief 初始化节点
+     * @brief 预检绘制依赖
      */
-    void InitNode() override;
+    bool PrepareDependencies();
 
     virtual void Update();
 };

@@ -1,5 +1,6 @@
 #ifndef CFLATABILITY_H
 #define CFLATABILITY_H
+#include <map>
 #include <Ability/IFlatAbility.h>
 #include "ImplNodeAbility.hpp"
 
@@ -9,31 +10,33 @@ public:
     /**
      * @brief 初始化能力
      */
-    void InitAbility();
+    void InitAbility() override;
 
     /**
      * @brief 移除能力
      */
-    void RemoveAbility();
+    void RemoveAbility() override;
 
     /**
      * @brief 更新能力
      */
-    void UpdateAbility();
+    void UpdateAbility() override;
+
+    std::shared_ptr<const INodeAbility::FrameState> CaptureFrame() override;
+    unsigned StateBits() const override;
 
     /**
      * @brief 添加洞
      */
-    int AddHole(const FlatArea& flatArea);
+    int AddHole(const FlatArea& flatArea) override;
 
     /**
      * @brief 移除洞
      */
-    bool RemoveHole(int nIndex);
+    bool RemoveHole(int nIndex) override;
 protected:
     std::map<int,FlatArea> m_mapId2Hole;
-    osg::ref_ptr<osg::Uniform> m_pHoleMatrix;
-    osg::ref_ptr<osg::Uniform> m_pHoleNum;
+    bool m_enabled{true};
 };
 
 #endif // CFLATABILITY_H

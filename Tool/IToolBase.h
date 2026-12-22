@@ -1,8 +1,12 @@
 #ifndef INTERFACE_TOOL_BASE_HEADER_H
 #define INTERFACE_TOOL_BASE_HEADER_H
 
+#include <string>
+
 class ISceneGraph;
 class CToolSelector;
+class IToolBase;
+typedef IToolBase* (*pCreateToolFun)(ISceneGraph*, CToolSelector*, const std::string&);
 /**
  * @brief 工具类基类
  */

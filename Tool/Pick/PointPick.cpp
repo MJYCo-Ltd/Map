@@ -7,17 +7,18 @@
 #include <Inner/OsgExtern/OsgExtern.h>
 #include "../ToolSelector/ToolSelector.h"
 #include "PointPick.h"
+#include "PickDispatch.h"
 
-#include<QDebug>
 struct RttPickerCallBack:public osgEarth::Util::RTTPicker::Callback
 {
-    RttPickerCallBack(CPointPick*pPointPick):m_pPicker(pPointPick){}
+    explicit RttPickerCallBack(const std::shared_ptr<PickDispatch<CPointPick>>& dispatch):
+        m_dispatch(dispatch){}
     /**
      * @brief 获取到pick到的目标ID
      */
     virtual void onHit(osgEarth::ObjectID id)
     {
-        QMetaObject::invokeMethod(m_pPicker,"HitId",Q_ARG(unsigned int,id),Q_ARG(unsigned int,m_EventType));
+        m_dispatch->Dispatch(static_cast<unsigned int>(id), m_EventType);
     }
 
     /**
@@ -25,7 +26,7 @@ struct RttPickerCallBack:public osgEarth::Util::RTTPicker::Callback
      */
     virtual void onMiss()
     {
-        QMetaObject::invokeMethod(m_pPicker,"HitId",Q_ARG(unsigned int,0),Q_ARG(unsigned int,m_EventType));
+        m_dispatch->Dispatch(0, m_EventType);
     }
 
     /**
@@ -49,27 +50,46 @@ struct RttPickerCallBack:public osgEarth::Util::RTTPicker::Callback
         }
     }
     unsigned  int m_EventType = 0;      //1 单击 2双击
-    CPointPick* m_pPicker;
+    std::shared_ptr<PickDispatch<CPointPick>> m_dispatch;
 };
 
 
 CPointPick::CPointPick(ISceneGraph *pSceneGraph, CToolSelector *pToolSelector):
     IToolBase(pSceneGraph,pToolSelector){}
 
+CPointPick::~CPointPick()
+{
+    ReleaseTool();
+}
+
 /// 初始化工具
 bool CPointPick::InitTool()
 {
+    if(m_pPicker.valid())
+        return true;
+    if(nullptr == m_pSceneGraph || nullptr == m_pSceneGraph->GetMainWindow() ||
+       nullptr == m_pSceneGraph->SceneGraphRender())
+        return false;
+
     auto pView = dynamic_cast<IOsgViewPoint*>(m_pSceneGraph->GetMainWindow()->GetMainViewPoint());
     auto pOsgNode = dynamic_cast<IOsgSceneNode*>(m_pSceneGraph->GetRoot());
-    if(nullptr == pView || nullptr == pOsgNode) return(false);
+    if(nullptr == pView || nullptr == pOsgNode ||
+       nullptr == pView->GetOsgView() || nullptr == pOsgNode->GetRealNode())
+        return false;
 
+    m_view = pView->GetOsgView();
+    m_dispatch = std::make_shared<PickDispatch<CPointPick>>(this,
+        [selector = m_pToolSelector](unsigned int id,unsigned int type)
+        {
+            return selector->CapturePickID(id,type);
+        });
     m_pPicker = new osgEarth::Util::RTTPicker;
     m_pPicker->setCullMask(PICK_MASK);
 
-    m_pPicker->setDefaultCallback(new RttPickerCallBack(this));
+    m_pPicker->setDefaultCallback(new RttPickerCallBack(m_dispatch));
     m_pPicker->addChild(pOsgNode->GetRealNode());
     m_pSceneGraph->SceneGraphRender()->AddUpdateOperation(
-                new CModifyViewHandler(pView->GetOsgView(),m_pPicker.get(),true));
+                new CModifyViewHandler(m_view.get(),m_pPicker.get(),true));
 
     return(true);
 }
@@ -77,12 +97,17 @@ bool CPointPick::InitTool()
 /// 释放工具
 void CPointPick::ReleaseTool()
 {
-    auto pView = dynamic_cast<IOsgViewPoint*>(m_pSceneGraph->GetMainWindow()->GetMainViewPoint());
-    if(nullptr != pView)
+    // 先阻断回调，再将解绑交给渲染队列；操作自身持有视图和处理器。
+    if(m_dispatch)
+        m_dispatch->Invalidate();
+    if(m_view.valid() && m_pPicker.valid())
     {
         m_pSceneGraph->SceneGraphRender()->AddUpdateOperation(
-                    new CModifyViewHandler(pView->GetOsgView(),m_pPicker.get(),false));
+                    new CModifyViewHandler(m_view.get(),m_pPicker.get(),false));
     }
+    m_pPicker = nullptr;
+    m_view = nullptr;
+    m_dispatch.reset();
 }
 
 void CPointPick::HitId(unsigned int unID,unsigned int type)

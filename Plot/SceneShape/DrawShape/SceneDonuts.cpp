@@ -22,7 +22,7 @@ void CSceneDonuts::CreateShape()
 
 void CSceneDonuts::UpdateShape()
 {
-    double dR = (m_dRMax - m_dRMin) / 2.0;
+    double dR = (m_frameProperties.m_dRMax - m_frameProperties.m_dRMin) / 2.0;
     CGrid2TriangleStrip grid(25,25,true);
 
     const osg::MixinVector<osg::VectorGLuint>& rIndex = grid.GetIndex();
@@ -35,7 +35,7 @@ void CSceneDonuts::UpdateShape()
         for(int j=0,indexj=0; j<=360; j +=15,++indexj)
         {
             vLocal.z() = CMathCommon::GetInstance()->GetCos()[j] * dR;
-            vLocal.x() = m_dRMin+dR + CMathCommon::GetInstance()->GetSin()[j] * dR;
+            vLocal.x() = m_frameProperties.m_dRMin+dR + CMathCommon::GetInstance()->GetSin()[j] * dR;
             vLocal.y() = 0;
 
             vLocal = tmpMatrix.preMult(vLocal);

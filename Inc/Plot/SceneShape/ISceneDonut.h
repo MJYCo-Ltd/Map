@@ -12,17 +12,27 @@ public:
     /**
      * @brief 设内半径
      */
-    void SetMinRadius(double dRadius)JUDGE_DOUBLE_CALL_FUNCTION(dRadius,m_dRMin,ShapeChanged)
+    void SetMinRadius(double dRadius)
+    {
+        SetShapeProperty(dRadius,m_drawProperties.m_dRMin,[this]{ShapeChanged();});
+    }
 	/**
      * @brief 设外半径
      */
-    void SetMaxRadius(double dRadius)JUDGE_DOUBLE_CALL_FUNCTION(dRadius,m_dRMax,ShapeChanged)
+    void SetMaxRadius(double dRadius)
+    {
+        SetShapeProperty(dRadius,m_drawProperties.m_dRMax,[this]{ShapeChanged();});
+    }
 
 protected:
     virtual ~ISceneDonut(){}
 protected:
-    double  m_dRMin{100000.0};
-    double  m_dRMax{5.};
+    struct DrawProperties
+    {
+        double m_dRMin{100000.0};
+        double m_dRMax{5.};
+    };
+    DrawProperties m_drawProperties;
 };
 
 #endif

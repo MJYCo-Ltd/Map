@@ -1,7 +1,9 @@
 #ifndef IMPL_SCENE_VISUAL_GROUPNew_H
 #define IMPL_SCENE_VISUAL_GROUPNew_H
 
-#include <set>
+#include <list>
+#include <OpenThreads/Mutex>
+#include <OpenThreads/ScopedLock>
 
 #include <GisMath/GisMath.h>
 #include <Inner/Common/ImplSceneGroup.hpp>
@@ -60,9 +62,11 @@ protected:
     }
 
     /// 更新
-    void FrameCall()
+    void UpdateNodeFrame() override
     {
-        if(m_bParameterChanged||m_bChildInsert)
+        // 与移除串行化，帧回调不再读取所有者线程维护的子业务对象。
+        OpenThreads::ScopedLock<OpenThreads::Mutex> lock(m_childMutex);
+        if(m_bParameterChanged || !m_listInsertChild.empty())
         {
             /// 设置投影矩阵
             m_pCamera->setProjectionMatrixAsPerspective(T::m_dFovy,T::m_dAspect,
@@ -71,25 +75,20 @@ protected:
             m_pNear->set(float(T::m_stViewPoint.fDistance*1e-4));
 
 
-            IMapLocation* temp_Location=nullptr;
-            for(auto one : m_listInsertChild)
+            for(const auto& pending : m_listInsertChild)
             {
-                for(auto oneSceneNode :this->m_setChildNode)
+                auto one = pending.node;
+                if(pending.hasState)
                 {
-                    if(one == oneSceneNode->AsOsgSceneNode()->GetRealNode())
-                    {
-                        oneSceneNode->StateSet()|=VISUAL_STATE;
-                        one->setStateSet(T::m_pSceneGraph->ResouceLoader()->GetOrCreateStateSet(oneSceneNode->StateSet()));
-                        temp_Location=dynamic_cast<IMapLocation*>(oneSceneNode);
-                    }
+                    one->setStateSet(T::m_pSceneGraph->ResouceLoader()->GetOrCreateStateSet(pending.state));
                 }
 
-                if(temp_Location)
+                if(pending.hasLocation)
                 {
                     //摄像机位置
                     ScenePos temp_CameraPos=T::m_stViewPoint.stPos;
                     //模型的位置
-                    ScenePos temp_LocationPos=temp_Location->GeoPos();
+                    ScenePos temp_LocationPos=pending.location;
 
                     //模型的经纬度或者是XYZ(与T::m_bIsGeoPos有关)
                     double temp_LocalX,temp_LocalY,temp_LocalZ;
@@ -178,30 +177,50 @@ protected:
                 one->getOrCreateStateSet()->addUniform(m_pNear);
             }
             m_listInsertChild.clear();
-            m_bChildInsert=false;
         }
 
-        ImplSceneGroup<T>::FrameCall();
     }
 
     /// 增加了一个节点
-    void InsertChildNode(osg::Node* pNode)
+    void InsertChildNode(ISceneNode* pSceneNode,osg::Node* pNode) override
     {
-        SET_TRUE_NODE_UPDATE(m_bChildInsert)
-        m_listInsertChild.push_back(pNode);
-
+        // 在所有者线程修改子状态并复制位置，不向渲染帧传递业务裸指针。
+        PendingChild pending;
+        pending.node = pNode;
+        auto pCommon = pSceneNode->AsCommonSceneNode();
+        if(pCommon != nullptr)
+        {
+            pCommon->MergeStateSet(VISUAL_STATE);
+            pending.state = pCommon->StateSet();
+            pending.hasState = true;
+        }
+        auto pLocation = dynamic_cast<IMapLocation*>(pSceneNode);
+        if(pLocation != nullptr)
+        {
+            pending.location = pLocation->GeoPos();
+            pending.hasLocation = true;
+        }
+        {
+            OpenThreads::ScopedLock<OpenThreads::Mutex> lock(m_childMutex);
+            m_listInsertChild.push_back(pending);
+        }
+        this->NodeChanged();
     }
 
     /// 删除了一个节点
-    void RemoveChildNode(osg::Node* pNode)
+    void RemoveChildNode(ISceneNode* pSceneNode,osg::Node* pNode) override
     {
-        for(auto oneSceneNode :this->m_setChildNode)
         {
-            if(pNode == oneSceneNode->AsOsgSceneNode()->GetRealNode())
+            OpenThreads::ScopedLock<OpenThreads::Mutex> lock(m_childMutex);
+            m_listInsertChild.remove_if([pNode](const PendingChild& pending)
             {
-                oneSceneNode->RemoveStateSet(VISUAL_STATE);
-                break;
-            }
+                return pending.node.get() == pNode;
+            });
+        }
+        auto pCommon = pSceneNode->AsCommonSceneNode();
+        if(pCommon != nullptr)
+        {
+            pCommon->RemoveStateSet(VISUAL_STATE);
         }
     }
 
@@ -219,9 +238,17 @@ protected:
     osg::ref_ptr<osg::Uniform>     m_pFar;
     osg::ref_ptr<osg::Uniform>     m_pNear;
 
-    std::list<osg::ref_ptr<osg::Node>> m_listInsertChild;
+    struct PendingChild
+    {
+        osg::ref_ptr<osg::Node> node;
+        unsigned state{};
+        bool hasState{false};
+        ScenePos location{};
+        bool hasLocation{false};
+    };
+    std::list<PendingChild> m_listInsertChild;
+    OpenThreads::Mutex m_childMutex;
     bool m_bParameterChanged{false};
-    bool m_bChildInsert{false};
 };
 
 #endif // IMPL_SCENE_GROUP_H

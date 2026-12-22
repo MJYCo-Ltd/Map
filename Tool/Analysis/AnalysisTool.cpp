@@ -5,7 +5,8 @@ CAnalysisTool::CAnalysisTool()
 
 }
 
-ITool *CreateTool(ISceneGraph *pSceneGraph, const std::string &sInterfaceName)
+IToolBase *CreateTool(ISceneGraph *pSceneGraph, CToolSelector *pToolSelector,
+                      const std::string &sInterfaceName)
 {
     return(nullptr);
 }

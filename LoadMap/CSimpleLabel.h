@@ -32,27 +32,28 @@ public:
 private:
     std::string simpleLabel;
     std::string fullLabel;
-    IPlotBase*  m_pTarget;
-    ILabel*     m_pLabel;
-    ILine*      m_pLine;
-    ISceneGraph* m_pSceneGraph;
+    IPlotBase*  m_pTarget{};
+    ILabel*     m_pLabel{};
+    ILine*      m_pLine{};
+    ISceneGraph* m_pSceneGraph{};
+    IWindow* m_pSubscribedWindow{};
 
-    bool m_bLabelChange;
-    bool m_bSimpleLabelShow;
+    bool m_bLabelChange{true};
+    bool m_bSimpleLabelShow{true};
     std::string m_CurLabel;
-    ISceneGroup*    m_pSceneGroup;
-    IMapLocation* m_pRoot;
+    ISceneGroup*    m_pSceneGroup{};
+    IMapLocation* m_pRoot{};
 
-    ScenePos m_TargetPos;
+    ScenePos m_TargetPos{};
 
-    long    m_LabelColor;
-    long    m_LineColor;
-    double m_TX;
-    double m_TY;
-    double m_TZ;
+    long    m_LabelColor{};
+    long    m_LineColor{};
+    double m_TX{};
+    double m_TY{};
+    double m_TZ{};
 
-    SceneColor m_Color;
-    bool m_bSelect;
+    SceneColor m_Color{};
+    bool m_bSelect{};
 };
 
 #endif // CSIMPLELABEL_H

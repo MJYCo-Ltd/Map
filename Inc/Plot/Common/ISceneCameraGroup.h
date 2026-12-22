@@ -10,7 +10,7 @@ class ISceneCameraGroup:public ISceneGroup
 public:
     CONSTRUCTOR(ISceneCameraGroup,ISceneGroup)
 
-    void SetRenderIndex(int nIndex)JUDGE_EQUAL_CALL_FUNCTION(nIndex,m_nIndex,RenderIndexChanged)
+    void SetRenderIndex(int nIndex){std::lock_guard<std::mutex> lock(m_propertyMutex);JUDGE_EQUAL_CALL_FUNCTION(nIndex,m_nIndex,RenderIndexChanged)}
     /**
      * @brief 转换成缩放节点
      * @return

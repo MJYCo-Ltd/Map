@@ -1,6 +1,7 @@
 ﻿#include <SceneGraph/ISceneGraph.h>
 #include <Plot/IPlot.h>
 #include <ExternShape/MapCircle.h>
+#include <Plot/NodeCreate.h>
 #include <VersionMathCommon.h>
 #include <GisMath/GisMath.h>
 CMapCircle::CMapCircle(ISceneGraph* pSceneGraph)
@@ -26,6 +27,8 @@ void CMapCircle::SetRadius(const float& radius)
 }
 void CMapCircle::SetColor(const SceneColor& color)
 {
+    if(!m_pPolygon)
+        return;
     m_pPolygon->GetDrawPolygon()->SetColor(color);
 }
 void CMapCircle::SetFineness(int fineness)
@@ -38,11 +41,11 @@ void CMapCircle::SetFineness(int fineness)
 }
 void CMapCircle::InitNode()
 {
-    m_pPolygon = dynamic_cast<IMapPolygon*>(m_pSceneGraph->GetPlot()->CreateSceneNode("IMapPolygon"));
+    m_pPolygon = PlotCreate::Node<IMapPolygon>(m_pSceneGraph ? m_pSceneGraph->GetPlot() : nullptr,"IMapPolygon");
 }
 void CMapCircle::UpdateNode()
 {
-    if(m_fRadius <0.01)
+    if(!m_pPolygon || m_nFineness <= 0 || m_fRadius <0.01)
     {
         return;
     }

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <QThread>
 #include <SceneGraph/ISceneGroup.h>
 #include "SceneGraphManager.h"
 #include "QtSceneGraph.h"
@@ -10,7 +11,14 @@ CSceneGraphManager::CSceneGraphManager()
 /// 释放所有的
 CSceneGraphManager::~CSceneGraphManager()
 {
-    for(auto one : m_vSceneGraph)
+    Q_ASSERT(QThread::currentThread() == thread());
+    std::list<QtSceneGraph*> scenes;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_bClosing = true;
+        scenes.swap(m_vSceneGraph);
+    }
+    for(auto one : scenes)
     {
         delete one;
     }
@@ -19,9 +27,20 @@ CSceneGraphManager::~CSceneGraphManager()
 /// 初始化
 ISceneGraph *CSceneGraphManager::CreateSceneGraph(ISceneGraph::SceneGraphType typeScene)
 {
-    auto pSceneGraph = new QtSceneGraph(typeScene);
-    pSceneGraph->InitSceneGraph();
-    m_vSceneGraph.push_back(pSceneGraph);
+    if(QThread::currentThread() != thread() || m_bClosing)
+    {
+        return nullptr;
+    }
+    auto pSceneGraph = new QtSceneGraph(typeScene, this);
+    if(!pSceneGraph->InitSceneGraph())
+    {
+        delete pSceneGraph;
+        return nullptr;
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_vSceneGraph.push_back(pSceneGraph);
+    }
 
     return(pSceneGraph);
 }
@@ -29,10 +48,21 @@ ISceneGraph *CSceneGraphManager::CreateSceneGraph(ISceneGraph::SceneGraphType ty
 /// 获取绑定的场景图
 ISceneGraph *CSceneGraphManager::FindSceneGraph(IWindow *pWindow)
 {
+    if(!pWindow || QThread::currentThread() != thread())
+    {
+        return nullptr;
+    }
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if(m_bClosing)
+    {
+        return nullptr;
+    }
     for(auto one : m_vSceneGraph)
     {
-        one->ContainWindow(pWindow);
-        return(one);
+        if(one->ContainWindow(pWindow))
+        {
+            return(one);
+        }
     }
 
     return(nullptr);
@@ -40,6 +70,15 @@ ISceneGraph *CSceneGraphManager::FindSceneGraph(IWindow *pWindow)
 
 ISceneGraph *CSceneGraphManager::FindSceneGraph(QQuickItem *pItem)
 {
+    if(!pItem || QThread::currentThread() != thread())
+    {
+        return nullptr;
+    }
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if(m_bClosing)
+    {
+        return nullptr;
+    }
     for(auto one : m_vSceneGraph)
     {
         if(one->IsQuickItem(pItem))
@@ -54,15 +93,34 @@ ISceneGraph *CSceneGraphManager::FindSceneGraph(QQuickItem *pItem)
 /// 删除场景
 bool CSceneGraphManager::DeleteSceneGraph(ISceneGraph *& rForDelete)
 {
-    auto itor = find(m_vSceneGraph.begin(),m_vSceneGraph.end(),rForDelete);
-
-    if(itor != m_vSceneGraph.end())
+    QtSceneGraph* scene = nullptr;
     {
-        delete dynamic_cast<QtSceneGraph*>(rForDelete);
-        rForDelete = nullptr;
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auto itor = find(m_vSceneGraph.begin(),m_vSceneGraph.end(),rForDelete);
+        if(m_bClosing || itor == m_vSceneGraph.end())
+        {
+            return false;
+        }
+        scene = *itor;
+        if(QThread::currentThread() != thread())
+        {
+            /// 旧场景销毁时撤销请求，避免命中复用同一地址的新场景。
+            const bool queued = QMetaObject::invokeMethod(scene, [this, scene]()
+            {
+                ISceneGraph* target = scene;
+                DeleteSceneGraph(target);
+            }, Qt::QueuedConnection);
+            if(!queued)
+            {
+                return false;
+            }
+            rForDelete = nullptr;
+            return true;
+        }
         m_vSceneGraph.erase(itor);
-        return(true);
+        rForDelete = nullptr;
     }
 
-    return(false);
+    delete scene;
+    return true;
 }

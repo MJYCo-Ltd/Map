@@ -16,28 +16,38 @@ public:
 protected:
     void InitNode()
     {
-        ImplSceneNode<T>::InitNode();
+        ImplCommonSceneNode<T>::InitNode();
         m_pCamera = new osg::Camera;
         m_pCamera->setRenderOrder( osg::Camera::NESTED_RENDER );
         m_pCamera->setComputeNearFarMode(osg::CullSettings::COMPUTE_NEAR_FAR_USING_BOUNDING_VOLUMES);
         ImplSceneGroup<T>::SetGroupNode(m_pCamera.get());
     }
 
-    void FrameCall()
+    void CaptureFrameProperties() override
     {
-        if(m_bIndexChanged)
+        ImplSceneGroup<T>::CaptureFrameProperties();
+        m_bFrameIndexChanged=std::exchange(m_bIndexChanged,false);
+        if(m_bFrameIndexChanged)
         {
-            m_pCamera->getOrCreateStateSet()->setRenderBinDetails(T::m_nIndex, "RenderBin" );
-            m_bIndexChanged=false;
+            m_frameIndex=T::m_nIndex;
+        }
+    }
+
+    void UpdateNodeFrame() override
+    {
+        if(m_bFrameIndexChanged)
+        {
+            m_pCamera->getOrCreateStateSet()->setRenderBinDetails(m_frameIndex, "RenderBin" );
         }
 
-        ImplSceneGroup<T>::FrameCall();
     }
 
     void RenderIndexChanged()SET_TRUE_NODE_UPDATE(m_bIndexChanged)
 protected:
     osg::observer_ptr<osg::Camera> m_pCamera;
     bool m_bIndexChanged{false};
+    bool m_bFrameIndexChanged{false};
+    int m_frameIndex{};
 };
 
 #endif // IMPL_SCENE_GROUP_H

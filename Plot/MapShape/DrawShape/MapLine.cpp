@@ -1,16 +1,10 @@
 #include "MapLine.h"
 
-void CMapLine::InitNode()
+bool CMapLine::PrepareDependencies()
 {
-    ImplMapSceneGeometry<IMapLine>::InitNode();
-
-    m_pDrawLine = dynamic_cast<ILine*>(m_pSceneGraph->GetPlot()->CreateSceneNode("ILine"));
-    if(nullptr != m_pDrawLine)
-    {
-        SetGeometry(m_pDrawLine);
-    }
+    return PrepareGeometryDependencies("ILine",m_pDrawLine);
 }
 void CMapLine::Update()
 {
-    UpdateMapNode();
+    RequestMapUpdate(GetLifetime());
 }

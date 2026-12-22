@@ -26,7 +26,10 @@ protected:
             osgEarth::ScreenSpaceLayout::activate(s_pStateSet);
         }
 
-        T::m_bOpenCull=false;
+        {
+            std::lock_guard<std::mutex> lock(this->m_propertyMutex);
+            T::m_bOpenCull=false;
+        }
         ImplSceneGroup<T>::InitNode();
         ImplSceneGroup<T>::m_pGroup->setStateSet(s_pStateSet);
         osgEarth::ScreenSpaceLayout::setDeclutteringEnabled(false);
@@ -36,17 +39,28 @@ protected:
         IOsgSceneNode::m_pRootNode->setCullingActive(false);
     }
 
-    void AvoidChanged()
+    void CaptureFrameProperties() override
     {
-        if(T::m_bAvoid)
+        ImplSceneGroup<T>::CaptureFrameProperties();
+        m_bFrameAvoidChanged=std::exchange(m_bAvoidChanged,false);
+        if(m_bFrameAvoidChanged)
         {
-            osgEarth::ScreenSpaceLayout::setDeclutteringEnabled(true);
-        }
-        else
-        {
-            osgEarth::ScreenSpaceLayout::setDeclutteringEnabled(false);
+            m_frameAvoid=T::m_bAvoid;
         }
     }
+
+    void UpdateNodeFrame() override
+    {
+        if(m_bFrameAvoidChanged)
+        {
+            osgEarth::ScreenSpaceLayout::setDeclutteringEnabled(m_frameAvoid);
+        }
+    }
+
+    void AvoidChanged()SET_TRUE_NODE_UPDATE(m_bAvoidChanged)
+    bool m_bAvoidChanged{false};
+    bool m_bFrameAvoidChanged{false};
+    bool m_frameAvoid{false};
     static osg::ref_ptr<osg::StateSet> s_pStateSet;
 };
 

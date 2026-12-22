@@ -31,6 +31,7 @@ INodeAbility *CNodeAbilityManager::CreateAbility(ABILITY_TYPE emType)
 
 bool CNodeAbilityManager::RemoveAbility(INodeAbility *&pNodeAbility)
 {
+    delete pNodeAbility;
     pNodeAbility = nullptr;
     return(true);
 }

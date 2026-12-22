@@ -1,122 +1,130 @@
 #include "SceneImage.h"
-#include <osgDB/WriteFile>
-std::map<ISceneGraph*,std::map<std::string,osg::ref_ptr<osg::Geometry>>> CSceneImage::s_mapID2ImageNode;
 
-CSceneImage::~CSceneImage()
-{
-    /// 移除没有用的节点
-    for(auto one=s_mapID2ImageNode[m_pSceneGraph].begin();one!=s_mapID2ImageNode[m_pSceneGraph].end();)
-    {
-        if(2 > one->second->referenceCount())
-        {
-            one = s_mapID2ImageNode[m_pSceneGraph].erase(one);
-        }
-        else
-        {
-            ++one;
-        }
-    }
-}
+CSceneImage::~CSceneImage() = default;
 
 /// 设置QImage
 void CSceneImage::SetQImage(const QImage &rImage)
 {
-    m_pQImageDrawNode = TryChangeToGeomerty(m_pSceneGraph->ResouceLoader()->CreateImageNode(rImage));
-    m_sImagePath = m_pSceneGraph->ResouceLoader()->FindQImageKey(rImage);
-    SET_TRUE_NODE_UPDATE(m_bGeomertyChanged)
+    // 资源模块同步复制像素，本模块只接收强引用，不依赖 Qt 定义。
+    auto loader=m_pSceneGraph->ResouceLoader();
+    osg::ref_ptr<osg::Geometry> geometry=TryChangeToGeomerty(loader->CreateImageNode(rImage));
+    std::string key=loader->FindQImageKey(rImage);
+    RGBAData discardedRGBA;
+    {
+        std::lock_guard<std::mutex> lock(m_propertyMutex);
+        m_pendingGeometry.swap(geometry);
+        m_sImagePath.swap(key);
+        m_stRGBAData.Swap(discardedRGBA);
+        m_pendingSource=ImageSource::QImageData;
+    }
+    NodeChanged();
 }
 
 /// 初始化节点
 void CSceneImage::InitNode()
 {
     m_unStateSet |= GLOBAL_DRAW_STATE|BLEND_STATE;
-    ImplSceneNode<IImage>::InitNode();
-    OpenCull(false);
+    {
+        std::lock_guard<std::mutex> lock(m_propertyMutex);
+        m_bOpenCull=false;
+    }
+    ImplCommonSceneNode<IImage>::InitNode();
 }
 
-void CSceneImage::FrameCall()
+void CSceneImage::CaptureFrameProperties()
 {
-    osg::ref_ptr<osg::Geometry> pDrawGeomerty{};
-    if(m_bGeomertyChanged)
+    ImplCommonSceneNode<IImage>::CaptureFrameProperties();
+    m_frameSource=std::exchange(m_pendingSource,ImageSource::None);
+    if(m_frameSource == ImageSource::File)
     {
-        pDrawGeomerty = m_pQImageDrawNode;
-        m_pQImageDrawNode=nullptr;
-        m_bGeomertyChanged=false;
+        m_framePath=m_sImagePath;
     }
+    // 仅交换所有权；被覆盖来源的像素和几何体在解锁后释放。
+    m_frameRGBA.Swap(m_stRGBAData);
+    m_frameGeometry.swap(m_pendingGeometry);
+    m_frameImageSize=m_stImageSize;
+    m_frameColor=m_stColor;
+    m_bFrameStyleChanged=std::exchange(m_bStyleChanged,false);
+}
 
-    if(m_bPathChanged)
+void CSceneImage::UpdateNodeFrame()
+{
+    const ImageSource source=m_frameSource;
+    std::string path=std::move(m_framePath);
+    RGBAData rgba=std::move(m_frameRGBA);
+    osg::ref_ptr<osg::Geometry> loaded;
+    loaded.swap(m_frameGeometry);
+    if(source != ImageSource::QImageData)
     {
-        pDrawGeomerty = TryChangeToGeomerty(m_pSceneGraph->ResouceLoader()->CreateImageNode(m_sImagePath));
-        m_bPathChanged=false;
+        loaded=nullptr;
     }
+    const SceneImageSize size=m_frameImageSize;
+    const SceneColor color=m_frameColor;
+    const bool styleChanged=m_bFrameStyleChanged;
 
-    if(m_bImageDataChanged)
+    // 加载可能较慢，不持有属性锁；一次帧更新只消费最后一次设置。
+    auto loader=m_pSceneGraph->ResouceLoader();
+    switch(source)
     {
-        pDrawGeomerty = TryChangeToGeomerty(m_pSceneGraph->ResouceLoader()->CreateImageNode(&(IImage::m_stRGBAData)));
-        m_bImageDataChanged=false;
-    }
-
-    /// 如果图片没有更新则读取原来的图片
-    if(!pDrawGeomerty.valid())
-    {
-        pDrawGeomerty = TryChangeToGeomerty(m_pRootNode);
-        if(!pDrawGeomerty.valid())
+    case ImageSource::File:
+        loaded=TryChangeToGeomerty(loader->CreateImageNode(path));
+        break;
+    case ImageSource::RGBA:
+        if(rgba.ByteSize())
         {
-            pDrawGeomerty = TryChangeToGeomerty(m_pSceneGraph->ResouceLoader()->CreateImageNode(m_sImagePath));
+            loaded=TryChangeToGeomerty(loader->CreateImageNode(&rgba));
+        }
+        break;
+    case ImageSource::QImageData:
+        // QImage 的独占像素和模板已经在设置时由资源模块创建。
+        break;
+    case ImageSource::None:
+        break;
+    }
+
+    const bool sourceChanged=loaded.valid() && loaded.get() != m_pImageTemplate.get();
+    if(loaded.valid())
+    {
+        m_pImageTemplate=loaded;
+    }
+    // 加载失败保留已有好图，不按旧路径回退；再次设置即可重试。
+    if(!m_pImageTemplate.valid() ||
+       (!sourceChanged && !styleChanged && m_pRootNode.valid()))
+    {
+        return;
+    }
+
+    osg::ref_ptr<osg::Geometry> instance=new osg::Geometry(
+        *m_pImageTemplate,osg::CopyOp::DEEP_COPY_ARRAYS | osg::CopyOp::DEEP_COPY_STATESETS);
+    osg::ref_ptr<osg::Vec4Array> colors=new osg::Vec4Array;
+    colors->push_back(osg::Vec4(color.fR,color.fG,color.fB,color.fA));
+    instance->setColorArray(colors.get(),osg::Array::BIND_OVERALL);
+
+    if(size.bOutSet)
+    {
+        auto vertices=dynamic_cast<osg::Vec3Array*>(instance->getVertexArray());
+        if(vertices && vertices->size() >= 4)
+        {
+            const float x=static_cast<float>(size.unWidth)*0.5f;
+            const float y=static_cast<float>(size.unHeight)*0.5f;
+            vertices->at(0).set(-x,-y,0);
+            vertices->at(1).set(-x,y,0);
+            vertices->at(2).set(x,-y,0);
+            vertices->at(3).set(x,y,0);
+            vertices->dirty();
+            instance->dirtyBound();
         }
     }
-
-    /// 如果节点有效
-    if(pDrawGeomerty.valid())
-    {
-        std::stringstream ss1;
-        ss1 << m_sImagePath;
-        ss1 << '_';
-
-        ss1<<"Red_"<<int(m_stColor.fR*255)
-           <<"_Green_"<<int(m_stColor.fG*255)
-           <<"_Blue_"<<int(m_stColor.fB*255)
-           <<"_Alpha_"<<int(m_stColor.fA*255);
-        ss1<<'_';
-        ss1<<"width_"<<m_stImageSize.unWidth<<"height_"<<m_stImageSize.unHeight;
-        auto pFindOne = s_mapID2ImageNode[m_pSceneGraph].find(ss1.str());
-        if(s_mapID2ImageNode[m_pSceneGraph].end() != pFindOne)
-        {
-            SetOsgNode(pFindOne->second.get());
-        }
-        else
-        {
-            osg::ref_ptr<osg::Geometry> pNewNode = new osg::Geometry(*pDrawGeomerty,osg::CopyOp::DEEP_COPY_ARRAYS);
-
-            static_cast<osg::Vec4Array*>(pNewNode->getColorArray())
-                    ->at(0).set(m_stColor.fR,m_stColor.fG,m_stColor.fB,m_stColor.fA);
-
-            if(m_stImageSize.bOutSet)
-            {
-                auto pVertexArray = reinterpret_cast<osg::Vec3Array*>(pNewNode->getVertexArray());
-                int nX(m_stImageSize.unWidth/2);
-                int nY(m_stImageSize.unHeight/2);
-
-                pVertexArray->at(0).set(-nX,-nY,0);
-                pVertexArray->at(1).set(-nX,nY,0);
-                pVertexArray->at(2).set(nX,-nY,0);
-                pVertexArray->at(3).set(nX,nY,0);
-            }
-            SetOsgNode(pNewNode);
-            s_mapID2ImageNode[m_pSceneGraph][ss1.str()] = pNewNode;
-        }
-    }
-
-    ImplSceneNode<IImage>::FrameCall();
+    SetOsgNode(instance.get());
 }
 
 /// 试着变成绘制体
-osg::Geometry *CSceneImage::TryChangeToGeomerty(osg::Node* pNode)
+osg::ref_ptr<osg::Geometry> CSceneImage::TryChangeToGeomerty(osg::ref_ptr<osg::Node> pNode)
 {
-    if(nullptr != pNode)
+    if(pNode.valid())
     {
-        return(pNode->asGeometry());
+        return osg::ref_ptr<osg::Geometry>(pNode->asGeometry());
     }
 
-    return(nullptr);
+    return osg::ref_ptr<osg::Geometry>();
 }

@@ -8,57 +8,231 @@
 #include <Plot/Common/ISceneLodGroup.h>
 #include <Plot/SceneShape/IImage.h>
 #include <Plot/IPlot.h>
+#include <Plot/NodeCreate.h>
 #include <Plot/SceneShape/ILine.h>
 #include <Plot/Common/ISceneModel.h>
 #include <Plot/Map/IMap.h>
 #include <Plot/Map/SpaceEnv/ISpaceEnv.h>
+#include <Inner/OsgExtern/IOsgMapSceneNode.h>
+#include <sstream>
 #include "SatelliteShow.h"
 #include "GisMath/GisMath.h"
 
 static char S_3DSatllite[]="ISatellite";
 
+bool CSatelliteShow::PrepareDependencies()
+{
+    auto plot = m_pSceneGraph != nullptr ? m_pSceneGraph->GetPlot() : nullptr;
+    m_pOribit = PlotCreate::Node<ILine>(plot, "ILine");
+    m_pImage = PlotCreate::Node<IImage>(plot, "IImage");
+    m_pImage3D = PlotCreate::Node<IImage>(plot, "IImage");
+    m_pSatelliteName = PlotCreate::Node<ILabel>(plot, "ILabel");
+    m_pSatelliteName2D = PlotCreate::Node<ILabel>(plot, "ILabel");
+    m_pSatellitShow2D = PlotCreate::Node<IMapLocation>(plot, "IMapLocation");
+    const auto validateDependencies = [](const auto& dependencies)
+    {
+        for(auto node : dependencies)
+        {
+            if(node == nullptr || node->AsOsgSceneNode() == nullptr ||
+               node->AsOsgSceneNode()->GetRealNode() == nullptr)
+            {
+                return false;
+            }
+        }
+        return true;
+    };
+    ISceneNode* dependencies[] = {
+        m_pOribit, m_pImage, m_pImage3D,
+        m_pSatelliteName, m_pSatelliteName2D, m_pSatellitShow2D
+    };
+    if (!validateDependencies(dependencies))
+        return false;
+
+    // 两套表现只在所属线程创建，帧回调仅切换显隐。
+    m_pSatellite = PlotCreate::Group<ISceneAttitudeGroup>(plot, ATTITUDE_GROUP);
+    m_pSatelliteAtt = PlotCreate::Group<ISceneAttitudeGroup>(plot, ATTITUDE_GROUP);
+    m_pSatelliteAtt2D = PlotCreate::Group<ISceneAttitudeGroup>(plot, ATTITUDE_GROUP);
+    m_pSatelliteScale = PlotCreate::Group<ISceneScaleGroup>(plot, SCALE_GROUP);
+    auto pAutoImage2D = PlotCreate::Group<ISceneScaleGroup>(plot, SCALE_GROUP);
+    auto pAutoImage3D = PlotCreate::Group<ISceneScaleGroup>(plot, SCALE_GROUP);
+    auto pAttPic = PlotCreate::Group<ISceneAttitudeGroup>(plot, ATTITUDE_GROUP);
+    m_pSatelliteLod = PlotCreate::Group<ISceneLodGroup>(plot, LOD_GROUP);
+    ISceneNode* groups[] = {
+        m_pSatellite, m_pSatelliteAtt, m_pSatelliteAtt2D, m_pSatelliteScale,
+        pAutoImage2D, pAutoImage3D, pAttPic, m_pSatelliteLod
+    };
+    if (!validateDependencies(groups))
+        return false;
+
+    pAutoImage2D->SetAutoScal(true);
+    pAutoImage2D->SetMinScal(1.);
+    pAutoImage3D->SetAutoScal(true);
+    pAutoImage3D->SetMinScal(1.);
+    SceneAttitude attPic;
+    attPic.dYaw = 180;
+    pAttPic->SetAttitude(attPic);
+    if (!m_pSatellite->AddSceneNode(m_pSatelliteAtt) ||
+        !pAutoImage2D->AddSceneNode(m_pImage) ||
+        !m_pSatelliteAtt2D->AddSceneNode(pAutoImage2D) ||
+        !pAutoImage3D->AddSceneNode(m_pImage3D) ||
+        !pAttPic->AddSceneNode(pAutoImage3D) ||
+        !m_pSatelliteLod->AddSceneNode(pAttPic) ||
+        !m_pSatelliteLod->AddSceneNode(m_pSatelliteScale) ||
+        !m_pSatelliteAtt->AddSceneNode(m_pSatelliteLod))
+    {
+        return false;
+    }
+
+    m_locationLifetime = m_pSatellitShow2D->AsOsgSceneNode()->GetLifetime();
+    m_pSatellitShow2D->SetSceneNode(m_pSatelliteAtt2D);
+    m_pSatellitShow2D->SetVisible(false);
+    if (m_pSatellitShow2D->SceneNode() != m_pSatelliteAtt2D)
+        return false;
+
+    // 每颗卫星独占图层，清理和显隐不影响其他卫星。
+    std::ostringstream layerName;
+    layerName << "SatelliteShow/" << this;
+    m_sLayerName = layerName.str();
+    auto pMap = m_pSceneGraph->GetMap();
+    if (pMap != nullptr)
+    {
+        for (const auto& name : pMap->GetMapLayers())
+        {
+            if (name == m_sLayerName)
+                return false;
+        }
+        m_pLayer = pMap->CreateLayer(m_sLayerName);
+        if (m_pLayer == nullptr)
+            return false;
+        if (m_pSceneGraph->GetMap() != pMap ||
+            m_pLayer->AddSceneNode(m_pSatellitShow2D) == 0)
+        {
+            pMap->RemoveLayer(m_pLayer);
+            m_pLayer = nullptr;
+            m_layerLifetime.reset();
+            return false;
+        }
+        m_layerLifetime = m_pLayer->GetLifetime();
+    }
+    return true;
+}
+
 void CSatelliteShow::InitNode()
 {
-    m_pLayer = m_pSceneGraph->GetMap()->CreateLayer("test");
-    m_mapType = m_pSceneGraph->GetMap()->GetMapType();
-
     m_stNowPos.Resize(6);
     m_satelliteWgs84PV.Resize(6);
     ImplSceneGroup<ISatellite>::InitNode();
 
-	/// 加载模型
-	m_pSatellite = m_pSceneGraph->GetPlot()->CreateSceneGroup(ATTITUDE_GROUP)->AsSceneAttitudeGroup();
-	m_pSatelliteAtt = m_pSceneGraph->GetPlot()->CreateSceneGroup(ATTITUDE_GROUP)->AsSceneAttitudeGroup();
-	m_pSatelliteScale = m_pSceneGraph->GetPlot()->CreateSceneGroup(SCALE_GROUP)->AsSceneScaleGroup();
-
 	m_pSatelliteScale->SetAutoScal(false);
 	m_pSatelliteScale->SetMinScal(1);
-	//m_pSatelliteAtt->AddSceneNode(m_pSatelliteScale);
-	m_pSatellite->AddSceneNode(m_pSatelliteAtt);
+    AddSceneNode(m_pSatellite);
 
-    m_pOribit = dynamic_cast<ILine*>(m_pSceneGraph->GetPlot()->CreateSceneNode("ILine"));
+    m_pOribit->SetLineWidth(m_oribitWidth);
     AddSceneNode(m_pOribit);
 
-    if (m_mapType == MAP_3D)
+    m_pImage->AlwasOnTop(true);
+    m_pSatelliteLod->SetLevelsInfo(std::vector<float>(1, static_cast<float>(m_lodDis)));
+
+    m_pSatelliteName->SetFontSize(15);
+    m_pSatelliteName->SetFont("fonts/msyh.ttf");
+    m_pSatelliteName->SetAttachNode(m_pSatelliteAtt);
+    m_pSatelliteName2D->SetFontSize(15);
+    m_pSatelliteName2D->SetFont("fonts/msyh.ttf");
+    m_pSatelliteName2D->AlwasOnTop(true);
+    m_pSatelliteName2D->SetAttachNode(m_pSatelliteAtt2D);
+
+    NameChanged();
+    SetPicPath(m_sPicPath);
+    ModelChanged();
+    m_bCallOne = false;
+    NodeChanged();
+}
+
+void CSatelliteShow::UpdateNodeFrame()
+{
+    // 先读取地图快照，再取显示锁；持锁期间不调用 CMap。
+    const auto state = ReadMapState(m_pSceneGraph->GetMap());
+    const int dimension = !state.node.valid() ? 0 : (state.Is3D() ? 3 : 2);
+    std::lock_guard<std::mutex> lock(m_displayMutex);
+    if (m_displayRetired)
+        return;
+    if (m_displayVisible != m_frameVisible)
     {
-        AddSceneNode(m_pSatellite);
+        m_displayVisible = m_frameVisible;
+        m_displayDirty = true;
     }
-    else
+    if (!m_displayDirty && m_appliedDimension == dimension)
+        return;
+
+    const bool show3D = dimension == 3 && m_displayVisible;
+    const bool show2D = dimension == 2 && m_displayVisible;
+    // 子节点的请求在其下一次队列分发应用；本节点掩码仍在当前帧应用。
+    // 附着对象的显隐通知由 SetVisible 在属性锁外同步传播。
+    if (IsChildAlive(m_pSatellite))
+        m_pSatellite->SetVisible(show3D);
+    if (IsChildAlive(m_pOribit))
+        m_pOribit->SetVisible(show3D);
+    if (!m_locationLifetime.expired())
+        m_pSatellitShow2D->SetVisible(show2D && m_hasEcfPosition);
+    for (auto pLine : m_pOribit2DList)
     {
-        m_pOribit->SetVisible(false);
-        //2D卫星
-        m_pSatellitShow2D = dynamic_cast<IMapLocation*>(m_pSceneGraph->GetPlot()->CreateSceneNode("IMapLocation"));
-        m_pSatellitShow2D->SetSceneNode(m_pSatelliteAtt);
-        m_pLayer->AddSceneNode(m_pSatellitShow2D);
+        auto lifetime = m_oribit2DLifetimes.find(pLine);
+        if (lifetime != m_oribit2DLifetimes.end() && !lifetime->second.expired())
+            pLine->SetVisible(show2D);
     }
+    m_appliedDimension = dimension;
+    m_displayDirty = false;
+}
+
+void CSatelliteShow::PrepareForRemoval()
+{
+    BeginRemoval();
+    IMapLayer* pLayer{};
+    {
+        std::lock_guard<std::mutex> lock(m_displayMutex);
+        if (m_displayRetired)
+            return;
+        m_displayRetired = true;
+        if (!m_layerLifetime.expired())
+            pLayer = m_pLayer;
+        m_pLayer = nullptr;
+        m_layerLifetime.reset();
+        m_pSatellitShow2D = nullptr;
+        m_locationLifetime.reset();
+        m_pOribit2DList.clear();
+        m_oribit2DLifetimes.clear();
+    }
+
+    // 释放显示锁后退役图层，避免地图退役与帧回调互相等待。
+    auto pMap = m_pSceneGraph->GetMap();
+    if (pMap != nullptr && pLayer != nullptr)
+        pMap->RemoveLayer(pLayer);
+    ImplSceneGroup<ISatellite>::PrepareForRemoval();
 }
 
 
 /// 设置卫星轨道
 void CSatelliteShow::SetJ2000Oribit(const std::vector<double> &vTime, const std::vector<Math::CVector> &rOribitInfo)
 {
+    {
+        std::lock_guard<std::mutex> lock(m_displayMutex);
+        m_hasEcfPosition = false;
+        m_displayDirty = true;
+    }
+    // 更换已有轨道后，旧地固数据不能作为新轨道的位置证明。
+    if (!m_vdMjd.empty())
+    {
+        m_vEcfOribit.clear();
+        Cal2DOribit(m_vEcfOribit);
+    }
     m_vOribit = rOribitInfo;
     m_vdMjd = vTime;
+    if (vTime.size() < 2 || vTime.size() != rOribitInfo.size())
+    {
+        m_dStep = 0.;
+        m_pOribit->SetMultPos(std::vector<ScenePos>());
+        return;
+    }
     m_dStart = vTime[0];
     m_dEnd = vTime[vTime.size()-1];
     m_dStep = vTime[1]-vTime[0];
@@ -66,37 +240,55 @@ void CSatelliteShow::SetJ2000Oribit(const std::vector<double> &vTime, const std:
     std::vector<ScenePos> vTemp;
     vTemp.resize(rOribitInfo.size());
     int nIndex(0);
-    if (m_mapType == MAP_3D)
+    // 输入同时更新两种表现，切换投影不需要重新输入轨道。
+    for (auto iter = rOribitInfo.begin(); iter != rOribitInfo.end(); ++iter, ++nIndex)
     {
-        for (auto iter = rOribitInfo.begin(); iter != rOribitInfo.end(); ++iter, ++nIndex)
-        {
-            vTemp[nIndex].dX = iter->GetX();
-            vTemp[nIndex].dY = iter->GetY();
-            vTemp[nIndex].dZ = iter->GetZ();
-        }
-        m_pOribit->SetMultPos(vTemp);
-        //m_pOribit2D->SetVisible(false);
-        //m_pOribit->SetVisible(true);
+        vTemp[nIndex].dX = iter->GetX();
+        vTemp[nIndex].dY = iter->GetY();
+        vTemp[nIndex].dZ = iter->GetZ();
     }
+    m_pOribit->SetMultPos(vTemp);
+    NowTimeChanged();
 }
 
 void CSatelliteShow::SetECFOribit(const std::vector<Math::CVector>& vOribitInfo)
 {
+    {
+        std::lock_guard<std::mutex> lock(m_displayMutex);
+        m_hasEcfPosition = false;
+        m_displayDirty = true;
+    }
     m_vEcfOribit = vOribitInfo;
     Cal2DOribit(vOribitInfo);
+    // 即使仿真时间未改变，也要刷新替换后的地固位置。
+    NowTimeChanged();
 }
 
 /// 增加传感器
 void CSatelliteShow::AddSensor(int id, ISensor *pSensor)
 {
-    if(m_vSensor.find(pSensor) != m_vSensor.end())
+    if(pSensor == nullptr || pSensor->GetBoundSceneGraph() != m_pSceneGraph ||
+       m_vSensor.find(pSensor) != m_vSensor.end() ||
+       !IsChildAlive(m_pSatellite))
     {
         return;
     }
 
-    auto pAtt = m_pSceneGraph->GetPlot()->CreateSceneGroup(ATTITUDE_GROUP)->AsSceneAttitudeGroup();
-    pAtt->AddSceneNode(pSensor);
-    m_pSatellite->AddSceneNode(pAtt);
+    auto sensorNode = pSensor->AsOsgSceneNode();
+    if (sensorNode == nullptr || sensorNode->GetRealNode() == nullptr)
+        return;
+    auto pAtt = PlotCreate::Group<ISceneAttitudeGroup>(
+        m_pSceneGraph->GetPlot(), ATTITUDE_GROUP);
+    if (pAtt == nullptr || pAtt->AsOsgSceneNode() == nullptr ||
+        pAtt->AsOsgSceneNode()->GetRealNode() == nullptr)
+        return;
+    if (!pAtt->AddSceneNode(pSensor))
+        return;
+    if (!m_pSatellite->AddSceneNode(pAtt))
+    {
+        pAtt->RemoveSceneNode(pSensor);
+        return;
+    }
 
     m_vSensor.insert(pSensor);
     m_SensorAttMap[id] = pAtt;
@@ -125,6 +317,7 @@ void CSatelliteShow::SetAttitude(const SceneAttitude& rAttitude)
 {
     m_satelliteAttitude = rAttitude;
     m_pSatelliteAtt->SetAttitude(rAttitude);
+    m_pSatelliteAtt2D->SetAttitude(rAttitude);
 }
 
 const SceneAttitude &CSatelliteShow::GetAttitude() const
@@ -159,8 +352,6 @@ void CSatelliteShow::UpdateJ2000OribitShow(double beginTime, double duration)
 {
     if (m_vdMjd.size() > 2)
     {
-        double dStart = m_vdMjd[0];
-        double dEnd = m_vdMjd[m_vdMjd.size() - 1];
         double dStep = m_vdMjd[1] - m_vdMjd[0];
         double dTimeCount = 0;
 
@@ -178,15 +369,11 @@ void CSatelliteShow::UpdateJ2000OribitShow(double beginTime, double duration)
             if (dTimeCount * 86400 >= beginTime)
             {
                 vTemp.push_back(pos);
-                v2DOribitInfo.push_back(m_vEcfOribit[index]);
+                if (static_cast<size_t>(index) < m_vEcfOribit.size())
+                    v2DOribitInfo.push_back(m_vEcfOribit[index]);
             }
             if (dTimeCount * 86400 > (duration + beginTime))
                 break;
-            //else
-            //{
-            //    vTemp.push_back(pos);
-            //    v2DOribitInfo.push_back(m_vEcfOribit[index]);
-            //}
             dTimeCount += dStep;
             index++;
         }
@@ -198,37 +385,71 @@ void CSatelliteShow::UpdateJ2000OribitShow(double beginTime, double duration)
 void CSatelliteShow::SetFont(int fontSize, SceneColor fontFillColor, SceneColor fontOutColor)
 {
     m_pSatelliteName->SetFontSize(fontSize);
+    m_pSatelliteName2D->SetFontSize(fontSize);
 }
 
 void CSatelliteShow::SetPicPath(const std::string& sPicPath)
 {
     m_sPicPath = sPicPath;
+    if (m_pImage != nullptr)
+        m_pImage->SetImagePath(sPicPath);
+    if (m_pImage3D != nullptr)
+        m_pImage3D->SetImagePath(sPicPath);
 }
 
 void CSatelliteShow::SetLodDis(double dis)
 {
     m_lodDis = dis;
+    if (m_pSatelliteLod != nullptr)
+        m_pSatelliteLod->SetLevelsInfo(std::vector<float>(1, static_cast<float>(dis)));
 }
 
 void CSatelliteShow::Clear2DNodes()
 {
-    m_pLayer->RemoveSceneNode(m_pSatellitShow2D);
-    for (auto c : m_pOribit2DList)
+    // 判活和图层结构操作必须在同一所属线程完成。
+    if (std::this_thread::get_id() != m_layerOwnerThread)
+        return;
+    std::lock_guard<std::mutex> lock(m_displayMutex);
+    if (m_displayRetired)
+        return;
+    if (m_layerLifetime.expired())
     {
-        m_pLayer->RemoveSceneNode(c);
+        m_pLayer = nullptr;
+        m_layerLifetime.reset();
     }
+    if (m_pLayer != nullptr)
+    {
+        if (!m_locationLifetime.expired())
+            m_pLayer->RemoveSceneNode(m_pSatellitShow2D);
+        for (auto c : m_pOribit2DList)
+        {
+            auto lifetime = m_oribit2DLifetimes.find(c);
+            if (lifetime != m_oribit2DLifetimes.end() && !lifetime->second.expired())
+                m_pLayer->RemoveSceneNode(c);
+        }
+    }
+    m_pSatellitShow2D = nullptr;
+    m_locationLifetime.reset();
     m_pOribit2DList.clear();
+    m_oribit2DLifetimes.clear();
+    m_hasEcfPosition = false;
+    m_displayDirty = true;
 }
 
 void CSatelliteShow::SetOribitWidth(int width)
 {
-    if (m_mapType != MAP_3D)
+    m_oribitWidth = width;
+    m_pOribit->SetLineWidth(width);
+    std::lock_guard<std::mutex> lock(m_displayMutex);
+    for (auto c : m_pOribit2DList)
     {
-        for (auto c : m_pOribit2DList)
-            c->GetDrawLine()->SetLineWidth(width);
+        auto lifetime = m_oribit2DLifetimes.find(c);
+        if (lifetime != m_oribit2DLifetimes.end() && !lifetime->second.expired())
+        {
+            auto line = c->GetDrawLine();
+            line->SetLineWidth(width);
+        }
     }
-    else
-        m_pOribit->SetLineWidth(width);
 }
 
 /// 模型修改
@@ -236,62 +457,27 @@ void CSatelliteShow::ModelChanged()
 {
     if(nullptr != m_pModel)
     {
-        if(nullptr != m_pSatelliteName)
-        {
-            m_pSatelliteName->DisAttachNode(m_pModel);
-        }
-
-        m_pSatelliteScale->RemoveSceneNode(m_pModel); 
+        m_pSatelliteScale->RemoveSceneNode(m_pModel);
+        m_pModel = nullptr;
     }
 
-    if (nullptr == m_pSatelliteName)
+    if (!m_sModelPath.empty())
     {
-        m_pSatelliteName = dynamic_cast<ILabel*>(m_pSceneGraph->GetPlot()->CreateSceneNode("ILabel"));
-        m_pSatelliteName->SetText(m_sName);
-        m_pSatelliteName->SetFontSize(15);
-        m_pSatelliteName->SetFont("fonts/msyh.ttf");
+        auto pNode = m_pSceneGraph->GetPlot()->LoadSceneNode(m_sModelPath);
+        if (pNode != nullptr && pNode->AsOsgSceneNode() != nullptr &&
+            pNode->AsOsgSceneNode()->GetRealNode() != nullptr)
+            m_pModel = pNode->AsSceneModel();
     }
 
-	//2D图标
-    auto pAttPic = m_pSceneGraph->GetPlot()->CreateSceneGroup(ATTITUDE_GROUP)->AsSceneAttitudeGroup();      //调整图标头尾姿态
-    SceneAttitude attPic;
-    attPic.dYaw = 180;
-    if (m_mapType == MAP_3D)
-        pAttPic->SetAttitude(attPic);
-	auto pImage = dynamic_cast<IImage*>(m_pSceneGraph->GetPlot()->CreateSceneNode("IImage"));
-	pImage->SetImagePath(m_sPicPath);
-	//pImage->OpenLight(false);
-	//pImage->AlwasOnTop(true);
-	auto pAutoImage = m_pSceneGraph->GetPlot()->CreateSceneGroup(SCALE_GROUP)->AsSceneScaleGroup();
-	pAutoImage->SetAutoScal(true);
-	pAutoImage->SetMinScal(1.);
-	pAutoImage->AddSceneNode(pImage);
-    pAttPic->AddSceneNode(pAutoImage);
-    if (m_mapType == MAP_3D)
+    if (m_pModel != nullptr)
     {
-        //3D模型
-        m_pModel = m_pSceneGraph->GetPlot()->LoadSceneNode(m_sModelPath)->AsSceneModel();
-        m_pSatelliteScale->AddSceneNode(m_pModel);
-        //分级显示
-        auto pLod = m_pSceneGraph->GetPlot()->CreateSceneGroup(LOD_GROUP)->AsSceneLodGroup();
-        pLod->AddSceneNode(pAttPic);
-        pLod->AddSceneNode(m_pSatelliteScale);
-        std::vector<float> vLevelInfo;
-        vLevelInfo.push_back(m_lodDis);
-        pLod->SetLevelsInfo(vLevelInfo);
-        m_pSatelliteAtt->AddSceneNode(pLod);
-
-        //m_pSatelliteName->SetAttachNode(m_pSatelliteAtt);
+        m_pModel->InitAttitude(m_satelliteCorrectAttitude);
+        if (!m_pSatelliteScale->AddSceneNode(m_pModel))
+            m_pModel = nullptr;
     }
-    else
-    {
-        pImage->AlwasOnTop(true);
-        m_pSatelliteName->AlwasOnTop(true);
-        m_pSatelliteAtt->AddSceneNode(pAttPic);
-        //m_pSatelliteName->SetAttachNode(pAttPic);
-    }
-
-    m_pSatelliteName->SetAttachNode(m_pSatelliteAtt);
+    // 模型加载失败时，近距离仍保留卫星图标。
+    m_pSatelliteLod->SetLevelsInfo(std::vector<float>(
+        1, m_pModel != nullptr ? static_cast<float>(m_lodDis) : 0.f));
 }
 
 ///名称修改
@@ -301,15 +487,24 @@ void CSatelliteShow::NameChanged()
     {
         m_pSatelliteName->SetText(m_sName);
     }
+    if (m_pSatelliteName2D != nullptr)
+        m_pSatelliteName2D->SetText(m_sName);
 }
 
 ///更新位置
 void CSatelliteShow::NowTimeChanged()
 {
-    static double dTime[3];
+    double dTime[3];
 
-    if(fabs(m_dStep)<1e-9 || m_dNowMJD > m_dEnd)
+    if(m_vdMjd.size() < 3 || m_vOribit.size() != m_vdMjd.size() ||
+       fabs(m_dStep)<1e-9 || m_dNowMJD < m_dStart || m_dNowMJD > m_dEnd)
     {
+        std::lock_guard<std::mutex> lock(m_displayMutex);
+        if (m_hasEcfPosition)
+        {
+            m_hasEcfPosition = false;
+            m_displayDirty = true;
+        }
         return;
     }
 
@@ -339,7 +534,8 @@ void CSatelliteShow::NowTimeChanged()
 
     /// 计算插值
     //当前wgs84位置
-    if (m_vEcfOribit.size() > 1)
+    const bool hasEcfPosition = m_vEcfOribit.size() >= m_vdMjd.size();
+    if (hasEcfPosition)
     {
         m_satelliteWgs84PV(0) = CalItNewtonEcf(dTime, m_dNowMJD, 0);
         m_satelliteWgs84PV(1) = CalItNewtonEcf(dTime, m_dNowMJD, 1);
@@ -385,37 +581,46 @@ void CSatelliteShow::NowTimeChanged()
 
     /// 更新卫星的位置和旋转矩阵
     m_pSatellite->SetAttitude(rotate);
-    if (m_mapType == MAP_3D)
-    {
-        m_pSatellite->SetPos(tmpPos);
-    }
-    else
+    m_pSatellite->SetPos(tmpPos);
+    if (hasEcfPosition)
     {
         double dL, dB, dH;
         GisMath::XYZ2LBH(m_satelliteWgs84PV(0), m_satelliteWgs84PV(1), m_satelliteWgs84PV(2), dL, dB, dH);
         tmpPos.dX = dL * DR2D;
         tmpPos.dY = dB * DR2D;
         tmpPos.dZ = 0;
-        //m_pSatellite->SetPos(tmpPos);
+    }
+    std::lock_guard<std::mutex> lock(m_displayMutex);
+    if (m_displayRetired)
+        return;
+    if (hasEcfPosition && !m_locationLifetime.expired())
         m_pSatellitShow2D->SetGeoPos(tmpPos);
+    if (m_hasEcfPosition != hasEcfPosition)
+    {
+        m_hasEcfPosition = hasEcfPosition;
+        m_displayDirty = true;
     }
 }
 
 void CSatelliteShow::OribitColorChanged()
 {
-    if (m_mapType != MAP_3D)
+    m_pOribit->SetColor(m_sColor);
+    std::lock_guard<std::mutex> lock(m_displayMutex);
+    for (auto c : m_pOribit2DList)
     {
-        for (auto c : m_pOribit2DList)
-            c->GetDrawLine()->SetColor(m_sColor);
+        auto lifetime = m_oribit2DLifetimes.find(c);
+        if (lifetime != m_oribit2DLifetimes.end() && !lifetime->second.expired())
+        {
+            auto line = c->GetDrawLine();
+            line->SetColor(m_sColor);
+        }
     }
-    else
-        m_pOribit->SetColor(m_sColor);
 }
 
 /// 计算插值
 double CSatelliteShow::CalItNewton(double *dX, double dT, int nDim)
 {
-    static double dY[3];
+    double dY[3];
     dY[0] = m_vOribit[m_nIndex-1](nDim);
     dY[1] = m_vOribit[m_nIndex](nDim);
     dY[2] = m_vOribit[m_nIndex+1](nDim);
@@ -425,7 +630,7 @@ double CSatelliteShow::CalItNewton(double *dX, double dT, int nDim)
 
 double CSatelliteShow::CalItNewtonEcf(double* dX, double dT, int nDim)
 {
-    static double dY[3];
+    double dY[3];
     dY[0] = m_vEcfOribit[m_nIndex - 1](nDim);
     dY[1] = m_vEcfOribit[m_nIndex](nDim);
     dY[2] = m_vEcfOribit[m_nIndex + 1](nDim);
@@ -435,12 +640,26 @@ double CSatelliteShow::CalItNewtonEcf(double* dX, double dT, int nDim)
 
 void CSatelliteShow::Cal2DOribit(const std::vector<Math::CVector>& vOribitInfo)
 {
+    if (std::this_thread::get_id() != m_layerOwnerThread)
+        return;
+    {
+        std::lock_guard<std::mutex> lock(m_displayMutex);
+        if (m_displayRetired)
+            return;
+        if (m_layerLifetime.expired() || m_pLayer == nullptr)
+        {
+            m_pLayer = nullptr;
+            m_layerLifetime.reset();
+            m_pOribit2DList.clear();
+            m_oribit2DLifetimes.clear();
+            m_displayDirty = true;
+            return;
+        }
+    }
     std::vector<std::vector<ScenePos>> vTempList;     //线的点列表
     std::vector<ScenePos> vTemp;     //单条线点列表                   
     int len = vOribitInfo.size();
-    //vTemp.resize(len);
-    int nIndex(0);
-    if (m_mapType != MAP_3D)
+    // 始终维护二维轨迹，投影切换只改变显示。
     {
         //点处理
         for (int i = 0; i < len; i++)
@@ -488,23 +707,47 @@ void CSatelliteShow::Cal2DOribit(const std::vector<Math::CVector>& vOribitInfo)
                 vTemp.clear();
             }
         }
-        //轨迹
+        // 计算完成后才锁定列表；所属线程保证判活后图层不会并发销毁。
+        std::lock_guard<std::mutex> lock(m_displayMutex);
+        if (m_displayRetired || m_pLayer == nullptr || m_layerLifetime.expired())
+            return;
+        for (auto it = m_pOribit2DList.begin(); it != m_pOribit2DList.end();)
+        {
+            auto lifetime = m_oribit2DLifetimes.find(*it);
+            if (lifetime == m_oribit2DLifetimes.end() || lifetime->second.expired())
+            {
+                m_oribit2DLifetimes.erase(*it);
+                it = m_pOribit2DList.erase(it);
+            }
+            else
+                ++it;
+        }
         for (int i = 0; i < vTempList.size(); i++)
         {
             if (m_pOribit2DList.size() <= i)    //新建
             {
-                auto pOribit2D = dynamic_cast<IMapLine*>(m_pSceneGraph->GetPlot()->CreateSceneNode("IMapLine"));
-                pOribit2D->GetDrawLine()->SetLineWidth(3);
-                SceneColor tmpColor = { 255.0 / 255,0.0 / 255,0.0 / 255,1.0f };
-                pOribit2D->GetDrawLine()->SetColor(tmpColor);
-                pOribit2D->GetDrawLine()->SetLineWidth(3);
+                auto pOribit2D = PlotCreate::Node<IMapLine>(
+                    m_pSceneGraph->GetPlot(), "IMapLine");
+                // 失败节点不挂载、不登记，恢复插件后下次轨道更新可重试。
+                if (pOribit2D == nullptr || pOribit2D->AsOsgSceneNode() == nullptr ||
+                    pOribit2D->AsOsgSceneNode()->GetRealNode() == nullptr)
+                    break;
+                auto line = pOribit2D->GetDrawLine();
+                line->SetLineWidth(m_oribitWidth);
+                line->SetColor(m_sColor);
                 pOribit2D->SetTerrainType(IMapSceneNode::ABSOLUTE_TERRAIN);
-                m_pLayer->AddSceneNode(pOribit2D);
-                pOribit2D->GetDrawLine()->SetMultPos(vTempList[i]);
+                pOribit2D->SetVisible(false);
+                line->SetMultPos(vTempList[i]);
+                if (m_pLayer->AddSceneNode(pOribit2D) == 0)
+                    break;
                 m_pOribit2DList.push_back(pOribit2D);
+                m_oribit2DLifetimes[pOribit2D] = pOribit2D->AsOsgSceneNode()->GetLifetime();
             }
             else
-                m_pOribit2DList[i]->GetDrawLine()->SetMultPos(vTempList[i]);
+            {
+                auto line = m_pOribit2DList[i]->GetDrawLine();
+                line->SetMultPos(vTempList[i]);
+            }
         }
         //m_pOribit2DList的长度大于vTempList的长度时，清理掉m_pOribit2DList多余的部分
         int len1 = m_pOribit2DList.size();
@@ -515,13 +758,14 @@ void CSatelliteShow::Cal2DOribit(const std::vector<Math::CVector>& vOribitInfo)
             for (int i = len1 - 1; i > len2 - 1; i--)
             {
                 m_pLayer->RemoveSceneNode(m_pOribit2DList[i]);
+                m_oribit2DLifetimes.erase(m_pOribit2DList[i]);
             }
             for (int i = 0; i < deta; i++)
             {
                 m_pOribit2DList.pop_back();
             }
         }
-        OribitColorChanged();
+        m_displayDirty = true;
     }
 }
 
@@ -530,7 +774,14 @@ ISatellite *CreateNode(ISceneGraph *pSceneGraph, const std::string &sInterfaceNa
 {
     if(sInterfaceName == S_3DSatllite)
     {
-        return(new CSatelliteShow(pSceneGraph));
+        auto satellite = new CSatelliteShow(pSceneGraph);
+        if(!satellite->PrepareDependencies())
+        {
+            // 卫星尚未登记或初始化；依赖节点的所有权仍属于原工厂。
+            delete satellite;
+            return nullptr;
+        }
+        return satellite;
     }
     else
     {

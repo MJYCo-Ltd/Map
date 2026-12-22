@@ -28,15 +28,15 @@ public:
      * @brief设置模型切换类型
      * @param emType
      */
-    virtual void SetNodeChangeType(SCENE_NODE_CHANGE_TYPE emType)JUDGE_EQUAL_CALL_FUNCTION(emType,m_emType,ChangeTypeChanged)
-    SCENE_NODE_CHANGE_TYPE NodeChangeType() const {return(m_emType);}
+    virtual void SetNodeChangeType(SCENE_NODE_CHANGE_TYPE emType){std::lock_guard<std::mutex> lock(m_propertyMutex);JUDGE_EQUAL_CALL_FUNCTION(emType,m_emType,ChangeTypeChanged)}
+    SCENE_NODE_CHANGE_TYPE NodeChangeType() const {std::lock_guard<std::mutex> lock(m_propertyMutex);return(m_emType);}
 
     /**
      * @brief 设置各级别的切换信息
      * @param rLevelInfos
      */
-    virtual void SetLevelsInfo(const std::vector<float>& rLevelInfos)JUDGE_EQUAL_CALL_FUNCTION(rLevelInfos,m_vLevelInfos,LevelsChanged)
-    virtual const std::vector<float>& LevelsInfo() const{return(m_vLevelInfos);}
+    virtual void SetLevelsInfo(const std::vector<float>& rLevelInfos){std::lock_guard<std::mutex> lock(m_propertyMutex);JUDGE_EQUAL_CALL_FUNCTION(rLevelInfos,m_vLevelInfos,LevelsChanged)}
+    virtual std::vector<float> LevelsInfo() const{std::lock_guard<std::mutex> lock(m_propertyMutex);return(m_vLevelInfos);}
 protected:
     virtual ~ISceneLodGroup(){}
 

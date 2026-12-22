@@ -2,6 +2,9 @@
 #include <VersionMathCommon.h>
 #include <Math/VecMat.h>
 #include "MyEarthManipulator.h"
+#include <osgEarth/MapNode>
+#include <osgEarth/Terrain>
+#include <osgEarth/TileKey>
 
 CMyEarthManipulator::CMyEarthManipulator(MapType type):
     osgEarth::Util::EarthManipulator()
@@ -77,7 +80,8 @@ bool CMyEarthManipulator::handle(const osgGA::GUIEventAdapter& ea, osgGA::GUIAct
         m_bCalFactor = true;
     }
 
-    if(!m_bInit && MAP_2D == m_emType && _mapNode.valid() && _mapNode->getMap())
+    if(!m_bInit && MAP_2D == m_emType && _mapNode.valid() &&
+       _mapNode->getMap() && _mapNode->getMap()->getProfile())
     {
         m_extent = _mapNode->getMap()->getProfile()->getExtent();
         m_dHalfY = m_extent.yMax();
@@ -91,15 +95,49 @@ bool CMyEarthManipulator::handle(const osgGA::GUIEventAdapter& ea, osgGA::GUIAct
 }
 
 
+#if OSGEARTH_VERSION_GREATER_OR_EQUAL(3,0,0)
+void CMyEarthManipulator::handleTileUpdate(const osgEarth::TileKey& key, osg::Node* tile, osgEarth::TerrainCallbackContext& context)
+{
+    osg::ref_ptr<osgEarth::MapNode> map;
+    if(!getNode() || !_mapNode.lock(map) ||
+       map->getTerrain() != context.getTerrain())
+    {
+        return;
+    }
+    if(m_emType != MAP_3D || !_centerMap.isValid() ||
+       isSettingViewpoint() || isTethering())
+    {
+        osgEarth::Util::EarthManipulator::handleTileUpdate(key,tile,context);
+        return;
+    }
+    if(!tile || !getSettings()->getTerrainAvoidanceEnabled())
+    {
+        return;
+    }
+    if(key.valid() &&
+       !key.getExtent().contains(_centerMap.x(),_centerMap.y(),_centerMap.getSRS()))
+    {
+        return;
+    }
+
+    // 地形到达只检查避让，不重新求交改写用户焦点和距离。
+    collisionDetect();
+}
+#endif
+
 void CMyEarthManipulator::pan(double dx, double dy)
 {
     if(m_bLockView) return;
     osgEarth::Util::EarthManipulator::pan(dx,dy);
 
-    if(MAP_2D == m_emType)
+    if(MAP_2D == m_emType && m_bInit)
     {
         /// 根据视点判断位置
         osgEarth::Viewpoint vp=getViewpoint();
+        if(!vp.focalPoint().isSet() || !vp.focalPoint()->isValid())
+        {
+            return;
+        }
 
         /// 如果视点位置超过X方向的范围
         if (vp.focalPoint()->x()<m_extent.xMin())
@@ -201,6 +239,10 @@ bool CMyEarthManipulator::AdjustViewPoint(osgEarth::Viewpoint& vp)
 /// 初始化视点
 void CMyEarthManipulator::InitHomePoint(const SceneViewPoint &homePoint)
 {
+    if(!IOsgMapSceneNode::s_pWGS84)
+    {
+        return;
+    }
     osgEarth::Viewpoint vp;
     vp.focalPoint()= osgEarth::GeoPoint(IOsgMapSceneNode::s_pWGS84,
                                         homePoint.stPos.dX,homePoint.stPos.dY,homePoint.stPos.dZ);
@@ -222,6 +264,10 @@ void CMyEarthManipulator::InitHomePoint(const SceneViewPoint &homePoint)
 /// 设置视点
 void CMyEarthManipulator::SetViewPoint(const SceneViewPoint &viewPoint,double dTimes)
 {
+    if(!IOsgMapSceneNode::s_pWGS84)
+    {
+        return;
+    }
     osgEarth::Viewpoint vp;
     vp.focalPoint()= osgEarth::GeoPoint(IOsgMapSceneNode::s_pWGS84,
                                         viewPoint.stPos.dX,viewPoint.stPos.dY,viewPoint.stPos.dZ);

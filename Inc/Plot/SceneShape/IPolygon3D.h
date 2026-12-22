@@ -14,20 +14,31 @@ public:
     /**
      * @brief 设置多边形的高度
      */
-    void SetHeight(double dHeight)JUDGE_POSITIVE_DOUBLE_CALL_FUNCTION(dHeight,m_dHeight,HeightChanged)
-    double Height(){return(m_dHeight);}
+    void SetHeight(double dHeight)
+    {
+        if(dHeight > 0.)
+            SetShapeProperty(dHeight,m_drawProperties.m_dHeight,[this]{HeightChanged();});
+    }
+    double Height(){return ReadShapeProperty(m_drawProperties.m_dHeight);}
 
     /**
      * @brief 设置是否显示底边
      */
-    void ShowBottom(bool bShow)JUDGE_EQUAL_CALL_FUNCTION(bShow,m_bShowBottom,ShapeChanged);
-    bool IsBottomShow(){return(m_bShowBottom);}
+    void ShowBottom(bool bShow)
+    {
+        SetShapeProperty(bShow,m_drawProperties.m_bShowBottom,[this]{ShapeChanged();});
+    }
+    bool IsBottomShow(){return ReadShapeProperty(m_drawProperties.m_bShowBottom);}
 protected:
     virtual void HeightChanged()=0;
     virtual ~IPolygon3D(){}
 protected:
-    double m_dHeight{1.}; /// 高度
-    bool   m_bShowBottom{true};
+    struct DrawProperties
+    {
+        double m_dHeight{1.}; /// 高度
+        bool   m_bShowBottom{true};
+    };
+    DrawProperties m_drawProperties;
 };
 
 #endif//INTERFACE_POLYGON_3D_HEARDER_H

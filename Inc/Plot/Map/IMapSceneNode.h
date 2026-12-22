@@ -23,8 +23,21 @@ public:
     /**
      * @brief 设置贴地模式
      */
-    void SetTerrainType(MAP_TERRAIN type)JUDGE_EQUAL_CALL_FUNCTION(type,m_emType,TerrainTypeChanged)
-    MAP_TERRAIN TerrainType()const{return(m_emType);}
+    void SetTerrainType(MAP_TERRAIN type)
+    {
+        std::lock_guard<std::mutex> lock(m_propertyMutex);
+        if(m_emType == type)
+        {
+            return;
+        }
+        m_emType = type;
+        TerrainTypeChanged();
+    }
+    MAP_TERRAIN TerrainType()const
+    {
+        std::lock_guard<std::mutex> lock(m_propertyMutex);
+        return m_emType;
+    }
 
     IMapSceneNode* AsMapSceneNode(){return(this);}
 protected:

@@ -1,6 +1,7 @@
 ﻿#include <SceneGraph/ISceneGraph.h>
 #include <Plot/IPlot.h>
 #include <ExternShape/MapArc.h>
+#include <Plot/NodeCreate.h>
 #include <VersionMathCommon.h>
 #include <GisMath/GisMath.h>
 CMapArc::CMapArc(ISceneGraph* pSceneGraph)
@@ -28,6 +29,8 @@ void CMapArc::SetRadius(const float& radius)
 }
 void CMapArc::SetColor(const SceneColor& color)
 {
+    if(!m_pMapLine)
+        return;
     m_pMapLine->GetDrawLine()->SetColor(color);
 }
 void CMapArc::SetFineness(int fineness)
@@ -46,11 +49,11 @@ void CMapArc::SetAngle(double dStartAngle, double dEndAngle)
 }
 void CMapArc::InitNode()
 {
-    m_pMapLine = dynamic_cast<IMapLine*>(m_pSceneGraph->GetPlot()->CreateSceneNode("IMapLine"));
+    m_pMapLine = PlotCreate::Node<IMapLine>(m_pSceneGraph ? m_pSceneGraph->GetPlot() : nullptr,"IMapLine");
 }
 void CMapArc::UpdateNode()
 {
-    if(m_fRadius <0.01)
+    if(!m_pMapLine || m_nFineness <= 0 || m_fRadius <0.01)
     {
         return;
     }

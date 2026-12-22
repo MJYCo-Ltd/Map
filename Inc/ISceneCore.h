@@ -4,7 +4,7 @@
 #include <SceneCore_Global.h>
 #include <SceneGraph/ISceneGraphManager.h>
 
-#ifdef Q_OS_WIN
+#if defined(_WIN32) || defined(Q_OS_WIN)
 #ifdef QT_NO_DEBUG
 static const char s_sSuffix[]=".dll";
 #else

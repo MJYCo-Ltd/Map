@@ -3,58 +3,45 @@
 
 struct ClickViewpointHandler : public osgEarth::Util::Controls::ControlEventHandler
 {
-    ClickViewpointHandler(CHudButton *bt)
-    {
-        m_hudButton = bt;
-    }
+    ClickViewpointHandler(
+        const IHudButton* button,
+        const std::shared_ptr<ObserverList<IHudButtonObserver>>& observers):
+        m_hudButton(button),m_observers(observers){}
 private:
-    CHudButton * m_hudButton = nullptr;
+    const IHudButton* m_hudButton;
+    std::shared_ptr<ObserverList<IHudButtonObserver>> m_observers;
     virtual void onClick(osgEarth::Util::Controls::Control* control)
     {
-        if(m_hudButton)
+        // 控件可以晚于业务对象释放；只通过共享登记取得回调资格。
+        const auto observers = m_observers;
+        const auto button = m_hudButton;
+        observers->Notify([button](IHudButtonObserver* observer)
         {
-            for(auto index = m_hudButton->m_pAllButtonObserver.begin();index != m_hudButton->m_pAllButtonObserver.end();++index)
-            {
-                (*index)->ButtonOnClick(m_hudButton);
-            }
-        }
+            observer->ButtonOnClick(button);
+        });
     }
 };
 
+CHudButton::~CHudButton()
+{
+    CHudButton::PrepareForRemoval();
+}
+
+void CHudButton::PrepareForRemoval()
+{
+    m_pAllButtonObserver->Close();
+    ImplHudNode<IHudButton>::PrepareForRemoval();
+}
 
 ///初始化hud字体
 bool CHudButton::SubObserver(IHudButtonObserver *pObserver)
 {
-    if (nullptr == pObserver)
-    {
-        return(false);
-    }
-
-    auto findItor = std::find(m_pAllButtonObserver.begin(),m_pAllButtonObserver.end(),pObserver);
-    if (findItor == m_pAllButtonObserver.end())
-    {
-        m_pAllButtonObserver.push_back(pObserver);
-        return(true);
-    }
-    return(false);
-
+    return m_pAllButtonObserver->Add(pObserver,false);
 }
 
 bool CHudButton::UnSubObserver(IHudButtonObserver *pObserver)
 {
-    if (nullptr == pObserver)
-    {
-        return(false);
-    }
-
-    auto findItor = std::find(m_pAllButtonObserver.begin(),m_pAllButtonObserver.end(),pObserver);
-    if (findItor == m_pAllButtonObserver.end())
-    {
-        return(false);
-    }
-
-    m_pAllButtonObserver.erase(findItor);
-    return(true);
+    return m_pAllButtonObserver->Remove(pObserver);
 }
 
 void CHudButton::InitNode()
@@ -67,7 +54,8 @@ void CHudButton::InitNode()
     m_pButtonControl->setForeColor(m_stColor.fR,m_stColor.fG,m_stColor.fB,m_stColor.fA);
     m_pButtonControl->setFontSize(m_nFontSize);
     m_pButtonControl->setHaloColor(osg::Vec4(m_stOutLineColor.fR,m_stOutLineColor.fG,m_stOutLineColor.fB,m_stOutLineColor.fA));
-    m_pButtonControl->addEventHandler( new ClickViewpointHandler(this) );
+    m_pButtonControl->addEventHandler(
+        new ClickViewpointHandler(this,m_pAllButtonObserver));
 
     SetControlNode(m_pButtonControl.get());
 }

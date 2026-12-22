@@ -4,8 +4,6 @@
 #include <Plot/SceneShape/ICommonSceneNode.h>
 #include <Inner/IOsgSceneNode.h>
 
-#define SET_TRUE_ABILITY_UPDATE(VA) {VA=true;m_pCommonSceneNode->AbilityChanged();}
-
 template <typename T>
 class ImplNodeAbility:public T
 {
@@ -24,13 +22,20 @@ public:
      * @brief 绑定场景节点
      * @param pNode 场景节点
      */
-    void BoundNode(ICommonSceneNode* pNode)
+    void BoundNode(ICommonSceneNode* pNode) override
     {
-        if(nullptr != pNode && nullptr == m_pCommonSceneNode)
         {
+            std::lock_guard<std::mutex> lock(this->m_abilityMutex);
+            if(m_pCommonSceneNode == pNode ||
+                    (pNode != nullptr && m_pCommonSceneNode != nullptr))
+            {
+                return;
+            }
             m_pCommonSceneNode = pNode;
-            m_bNeedInit=true;
-            m_pCommonSceneNode->AbilityChanged();
+        }
+        if(pNode != nullptr)
+        {
+            pNode->AbilityChanged();
         }
     }
 
@@ -39,23 +44,26 @@ public:
      */
     void AbilityStatusChanged()
     {
-        m_pCommonSceneNode->AbilityChanged();
+        ICommonSceneNode* node;
+        {
+            std::lock_guard<std::mutex> lock(this->m_abilityMutex);
+            node = m_pCommonSceneNode;
+        }
+        if(node != nullptr)
+        {
+            node->AbilityChanged();
+        }
     }
 
     /**
      * @brief 更新节点的能力
      */
-    void UpdateAbility()
+    void UpdateAbility() override
     {
-        if(m_bNeedInit)
-        {
-            InitAbility();
-            m_bNeedInit = false;
-        }
+        // 参数由节点在帧入口捕获，旧入口不再写入节点状态。
     }
 protected:
     ICommonSceneNode* m_pCommonSceneNode{};
-    bool        m_bNeedInit{false};
 };
 
 #endif // IMPLNODEABILITY_HPP

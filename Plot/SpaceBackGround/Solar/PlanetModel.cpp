@@ -12,6 +12,7 @@
 #include <osg/Depth>
 
 #include <SceneGraph/ISceneGraph.h>
+#include <Plot/NodeCreate.h>
 #include <Inner/ILoadResource.h>
 #include <Inner/IOsgSceneNode.h>
 #include "PlanetModel.h"
@@ -102,16 +103,41 @@ CPlanetModel::~CPlanetModel()
 void CPlanetModel::MakePlanet()
 {
     IPlot* pPlot=m_pSceneGraph->GetPlot();
-    m_pAttitudeNode = pPlot->CreateSceneGroup(ATTITUDE_GROUP)->AsSceneAttitudeGroup();
-    m_pLodNode=pPlot->CreateSceneGroup(LOD_GROUP)->AsSceneLodGroup();
-    m_pCameraNode=pPlot->CreateSceneGroup(CAMERA_GROUP)->AsSceneCameraGroup();
-    m_pPointNode=dynamic_cast<IPoint*>(pPlot->CreateSceneNode("IPoint"));
-    m_pEllipsoid=dynamic_cast<IEllipsoidSensor*>(pPlot->CreateSceneNode("IEllipsoidSensor"));
-
-    m_pAttitudeNode->AddSceneNode(m_pCameraNode);
-    m_pCameraNode->AddSceneNode(m_pLodNode);
-    m_pLodNode->AddSceneNode(m_pEllipsoid);
-    m_pLodNode->AddSceneNode(m_pPointNode);
+    m_pAttitudeNode = PlotCreate::Group<ISceneAttitudeGroup>(pPlot, ATTITUDE_GROUP);
+    m_pPointNode = PlotCreate::Node<IPoint>(pPlot, "IPoint");
+    m_pEllipsoid = PlotCreate::Node<IEllipsoidSensor>(pPlot, "IEllipsoidSensor");
+    m_pLodNode = PlotCreate::Group<ISceneLodGroup>(pPlot, LOD_GROUP);
+    m_pCameraNode = PlotCreate::Group<ISceneCameraGroup>(pPlot, CAMERA_GROUP);
+    ISceneNode* dependencies[] = {
+        m_pAttitudeNode, m_pPointNode, m_pEllipsoid, m_pLodNode, m_pCameraNode
+    };
+    bool ready = true;
+    for (auto node : dependencies)
+    {
+        if (node == nullptr || node->AsOsgSceneNode() == nullptr ||
+            node->AsOsgSceneNode()->GetRealNode() == nullptr)
+        {
+            ready = false;
+            break;
+        }
+    }
+    if (ready)
+    {
+        ready = m_pAttitudeNode->AddSceneNode(m_pCameraNode) &&
+                m_pCameraNode->AddSceneNode(m_pLodNode) &&
+                m_pLodNode->AddSceneNode(m_pEllipsoid) &&
+                m_pLodNode->AddSceneNode(m_pPointNode);
+    }
+    if (!ready)
+    {
+        // 依赖仍由工厂回收，本行星不保留半初始化的显示成员。
+        m_pAttitudeNode = nullptr;
+        m_pPointNode = nullptr;
+        m_pEllipsoid = nullptr;
+        m_pLodNode = nullptr;
+        m_pCameraNode = nullptr;
+        return;
+    }
     m_pLodNode->SetNodeChangeType(m_pLodNode->NODE_SCREEN_PIXEL);
 
     m_pCameraNode->SetRenderIndex(m_nRenderBin);
@@ -144,6 +170,8 @@ void CPlanetModel::MakePlanet()
 /// 更新行星位置
 void CPlanetModel::UpdatePostion(const Math::CVector &rPos)
 {
+    if (m_pAttitudeNode == nullptr)
+        return;
     ScenePos pos;
     pos.dX = rPos.GetX();
     pos.dY = rPos.GetY();
@@ -153,5 +181,6 @@ void CPlanetModel::UpdatePostion(const Math::CVector &rPos)
 
 osg::Node *CPlanetModel::GetNode()
 {
-    return(m_pAttitudeNode->AsOsgSceneNode()->GetRealNode());
+    return m_pAttitudeNode != nullptr ?
+                m_pAttitudeNode->AsOsgSceneNode()->GetRealNode() : nullptr;
 }

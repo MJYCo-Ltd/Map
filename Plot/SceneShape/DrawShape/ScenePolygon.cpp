@@ -22,13 +22,13 @@ void CScenePolygon::CreateShape()
 /// 更新多边形
 void CScenePolygon::UpdateShape()
 {
-    if(m_listAllPos.Size() > 2)
+    ImplSceneGeometry<IPolygon>::UpdateShape();
+    m_pGeometry->removePrimitiveSet(0,m_pGeometry->getNumPrimitiveSets());
+    if(m_framePoints.size() > 2)
     {
-        ImplSceneGeometry<IPolygon>::UpdateShape();
         /// 进行凹多边形裁剪
 
-        m_pGeometry->removePrimitiveSet(0,m_pGeometry->getNumPrimitiveSets());
-        if(m_bFill)
+        if(m_frameProperties.m_bFill)
         {
             m_pGeometry->addPrimitiveSet(m_pDrawArrays);
 
@@ -41,7 +41,7 @@ void CScenePolygon::UpdateShape()
             }
         }
 
-        if(m_bShowOutLine)
+        if(m_frameProperties.m_bShowOutLine)
         {
             m_pGeometry->addPrimitiveSet(m_pDrawLine);
         }

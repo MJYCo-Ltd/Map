@@ -18,6 +18,7 @@
 
 #include "MapNodeFactory.h"
 #include "PlotManager.h"
+#include <QThread>
 
 
 CPlotManager::CPlotManager(ISceneGraph* pSceneGraph):
@@ -28,11 +29,16 @@ CPlotManager::CPlotManager(ISceneGraph* pSceneGraph):
 
 CPlotManager::~CPlotManager()
 {
+    delete m_pCreateFactory;
 }
 
 /// 根据类型创建节点
 ISceneGroup *CPlotManager::CreateSceneGroup(SCENE_GROUP_TYPE emType)
 {
+    if(QThread::currentThread() != m_pCreateFactory->thread())
+    {
+        return nullptr;
+    }
     ISceneGroup *pGroup(nullptr);
 
     switch(emType)
@@ -63,10 +69,9 @@ ISceneGroup *CPlotManager::CreateSceneGroup(SCENE_GROUP_TYPE emType)
         break;
     }
 
-    if(nullptr != pGroup)
+    if(!m_pCreateFactory->InsertNode(pGroup))
     {
-        pGroup->AsOsgSceneNode()->Init();
-        m_pCreateFactory->InsertNode(pGroup);
+        return nullptr;
     }
 
     return(pGroup);
@@ -81,13 +86,19 @@ ISceneNode *CPlotManager::CreateSceneNode(const std::string& csInterfaceName)
 /// 加载模型
 ISceneNode *CPlotManager::LoadSceneNode(const std::string &sPath, bool bRef)
 {
-    osg::Node* pOsgNode = m_pSceneGraph->ResouceLoader()->LoadNode(sPath,bRef);
-    if(nullptr != pOsgNode)
+    if(QThread::currentThread() != m_pCreateFactory->thread())
+    {
+        return nullptr;
+    }
+    osg::ref_ptr<osg::Node> pOsgNode = m_pSceneGraph->ResouceLoader()->LoadNode(sPath,bRef);
+    if(pOsgNode.valid())
     {
         auto pNode = new ImplSceneModel<ISceneModel>(m_pSceneGraph);
-        pNode->Init();
-        pNode->SetModel(pOsgNode);
-        m_pCreateFactory->InsertNode(pNode);
+        if(!m_pCreateFactory->InsertNode(pNode))
+        {
+            return nullptr;
+        }
+        pNode->SetModel(pOsgNode.get());
         return(pNode);
     }
 
@@ -104,7 +115,6 @@ ISceneNode *CPlotManager::FindNodeByID(unsigned int unPickID)
 void CPlotManager::FreeNoUseSceneNode()
 {
     m_pCreateFactory->DeleteNoUseSceneNode();
-    m_pSceneGraph->ResouceLoader()->ClearNoUse();
 }
 
 /// 注册可以标绘的类型

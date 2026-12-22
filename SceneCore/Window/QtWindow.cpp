@@ -9,7 +9,7 @@ QtWindow::QtWindow(ISceneGraph *pSceneGraph, QtRender *pRender, QThread* pThread
     m_pSceneGraph(pSceneGraph),
     m_pThread(pThread),
     m_pRender(pRender),
-    m_pFBOWindow(new QtFBOWindow(&m_allWindowMessageObserver)),
+    m_pFBOWindow(new QtFBOWindow),
     m_pMainViewPoint(new QtViewPort(pRender,pSceneGraph)),
     m_nType(nType)
 {
@@ -17,11 +17,40 @@ QtWindow::QtWindow(ISceneGraph *pSceneGraph, QtRender *pRender, QThread* pThread
 
 QtWindow::~QtWindow()
 {
+    m_pFBOWindow->BeginClose();
+    if(m_pWindow)
+    {
+        m_pWindow->SetFBOWindow(nullptr);
+        m_pWindow->ConnectRender(nullptr);
+    }
+    if(m_pWidget)
+    {
+        delete m_pWidget.data();
+    }
+    else if(m_pWindow)
+    {
+        delete m_pWindow.data();
+    }
+
+    ReleaseViewPoints();
+    m_pRender->ReleaseWindow(m_pFBOWindow.get());
+    m_pFBOWindow = nullptr;
+}
+
+void QtWindow::ReleaseViewPoints()
+{
     for(auto one : m_vOtherViewPoint)
     {
+        m_pRender->RemoveView(one);
         delete one;
     }
     m_vOtherViewPoint.clear();
+    if(m_pMainViewPoint)
+    {
+        m_pRender->RemoveView(m_pMainViewPoint);
+        delete m_pMainViewPoint;
+        m_pMainViewPoint = nullptr;
+    }
 }
 
 /// 设置帧率
@@ -51,9 +80,12 @@ IViewPort *QtWindow::CreateViewPoint()
 
     /// 创建新的视图
     auto pView = newOne->GetOsgView();
-    pView->getCamera()->setGraphicsContext(m_pFBOWindow);
+    pView->getCamera()->setGraphicsContext(m_pFBOWindow.get());
+    /// 普通 Qt 视口绑定非零 FBO，读写其颜色附件。
+    pView->getCamera()->setDrawBuffer(GL_COLOR_ATTACHMENT0);
+    pView->getCamera()->setReadBuffer(GL_COLOR_ATTACHMENT0);
 
-    m_pRender->AddView(pView);
+    m_pRender->AddView(newOne);
 
     m_vOtherViewPoint.push_back(newOne);
 
@@ -67,7 +99,7 @@ bool QtWindow::DeleteViewPoint(IViewPort *& rViewPoint)
     if(findResult != m_vOtherViewPoint.end())
     {
         auto qtViewPoint = static_cast<QtViewPort*>(rViewPoint);
-        m_pRender->RemoveView(qtViewPoint->GetOsgView());
+        m_pRender->RemoveView(qtViewPoint);
         delete qtViewPoint;
         rViewPoint = nullptr;
         m_vOtherViewPoint.erase(findResult);
@@ -87,12 +119,12 @@ QWidget *QtWindow::ToWidget()
         m_pWindow->ChangeTimer(1000/m_nFrameRate);
 
         m_pWindow->ConnectRender(m_pRender);
-        m_pWindow->SetFBOWindow(m_pFBOWindow);
-        m_pWidget = QWidget::createWindowContainer(m_pWindow);
+        m_pWindow->SetFBOWindow(m_pFBOWindow.get());
+        m_pWidget = QWidget::createWindowContainer(m_pWindow.data());
         m_bCanChange = false;
     }
 
-    return(m_pWidget);
+    return(m_pWidget.data());
 }
 
 /// 转成QWindow
@@ -104,36 +136,21 @@ QWindow *QtWindow::ToWindow()
         m_pWindow->ChangeTimer(1000/m_nFrameRate);
 
         m_pWindow->ConnectRender(m_pRender);
-        m_pWindow->SetFBOWindow(m_pFBOWindow);
+        m_pWindow->SetFBOWindow(m_pFBOWindow.get());
         m_bCanChange = false;
     }
 
-    return(m_pWindow);
+    return(m_pWindow.data());
 }
 
 bool QtWindow::SubMessage(IWindowMessageObserver *pObserver)
 {
-    auto findResult = find(m_allWindowMessageObserver.begin(),m_allWindowMessageObserver.end(),pObserver);
-    if(findResult == m_allWindowMessageObserver.end())
-    {
-        m_allWindowMessageObserver.push_back(pObserver);
-    }
-
-    return(true);
+    return m_pFBOWindow->SubMessage(pObserver);
 }
 
 bool QtWindow::UnSubMessage(IWindowMessageObserver *pObserver)
 {
-    auto findResult = find(m_allWindowMessageObserver.begin(),m_allWindowMessageObserver.end(),pObserver);
-    if(findResult != m_allWindowMessageObserver.end())
-    {
-        m_allWindowMessageObserver.erase(findResult);
-        return(true);
-    }
-    else
-    {
-        return(false);
-    }
+    return m_pFBOWindow->UnSubMessage(pObserver);
 }
 
 /// 初始化窗口
@@ -141,7 +158,11 @@ void QtWindow::InitWindow()
 {
     if(!m_bInit)
     {
-        m_pMainViewPoint->GetOsgView()->getCamera()->setGraphicsContext(m_pFBOWindow);
+        m_pFBOWindow->InitSurface(m_pThread);
+        m_pMainViewPoint->GetOsgView()->getCamera()->setGraphicsContext(m_pFBOWindow.get());
+        /// 主视口同样使用 Qt FBO 的颜色附件。
+        m_pMainViewPoint->GetOsgView()->getCamera()->setDrawBuffer(GL_COLOR_ATTACHMENT0);
+        m_pMainViewPoint->GetOsgView()->getCamera()->setReadBuffer(GL_COLOR_ATTACHMENT0);
         m_pMainViewPoint->GetOsgView()->getCamera()->setNearFarRatio(0.0001);
         m_bInit=true;
     }

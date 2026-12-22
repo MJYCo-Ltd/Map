@@ -1,9 +1,3 @@
-﻿#include <QLibrary>
-#include <osg/Notify>
-#include <fstream>
-#include <sstream>
-#include <ISceneCore.h>
-
 #include "../IToolBase.h"
 #include "ToolSelector.h"
 
@@ -12,57 +6,53 @@ ITool* CreateToolSelector(ISceneGraph* pSceneGraph)
     return(new CToolSelector(pSceneGraph));
 }
 
+CToolSelector::~CToolSelector()
+{
+    m_listPickMessage.Close();
+    UnSelecteTool();
+}
+
 /// 注册工具
 void CToolSelector::RegisterTool()
 {
-    static std::string sPrefix = "MapPlugin/Tool/";
-
-    std::string sFilePath = GetExePath();
-    sFilePath += sPrefix + "ToolFactory.dll";
-    std::ifstream in(sFilePath, std::ios::in);
-    std::string sInterfaceType;
-    std::string sDllName;
-
-    sFilePath = GetExePath();
-    if(in.is_open())
-    {
-        while(!in.eof())
-        {
-            in>>sInterfaceType>>sDllName;
-            sDllName += s_sSuffix;
-            m_mapTypeDllName[sInterfaceType] = sFilePath + sPrefix + sDllName;
-        }
-    }
+    m_catalog.Register("Tool", "ToolFactory.dll");
 }
 
 /// 获取所有的工具
 std::vector<std::string> CToolSelector::AllTool() const
 {
-    std::vector<std::string> vAllToolID;
-    for(auto one:m_mapTypeDllName)
-    {
-        vAllToolID.push_back(one.first);
-    }
-
-    return(vAllToolID);
+    return m_catalog.Interfaces();
 }
 
 /// 选择工具
 bool CToolSelector::SelecteTool(const std::string &sToolID)
 {
-    if(m_sCurrentToolID == sToolID)
+    if(sToolID.empty() || m_sCurrentToolID == sToolID)
     {
         return(false);
     }
-    else
+
+    auto create = m_catalog.Resolve(sToolID, "CreateTool");
+    if(nullptr == create)
     {
-        CreateTool(sToolID);
-        if(nullptr == m_pCurrentTool)
-        {
-            return(false);
-        }
+        return(false);
     }
 
+    IToolBase* candidate = create(m_pSceneGraph, this, sToolID);
+    if(nullptr == candidate)
+    {
+        return(false);
+    }
+    if(!candidate->InitTool())
+    {
+        candidate->ReleaseTool();
+        delete candidate;
+        return(false);
+    }
+
+    // 候选工具准备成功后，才释放当前工具。
+    UnSelecteTool();
+    m_pCurrentTool = candidate;
     m_sCurrentToolID = sToolID;
     return(true);
 }
@@ -75,89 +65,21 @@ void CToolSelector::UnSelecteTool()
         m_pCurrentTool->ReleaseTool();
         delete m_pCurrentTool;
         m_pCurrentTool = nullptr;
-        m_sCurrentToolID="";
     }
+    m_sCurrentToolID.clear();
 }
 
 void CToolSelector::SubPickMessage(PickMessage* pSub)
 {
-    m_listPickMessage.push_back(pSub);
+    m_listPickMessage.Add(pSub);
 }
 
 void CToolSelector::UnSubPickMessage(PickMessage* pSub)
 {
-    auto pFindOne = std::find(m_listPickMessage.begin(),m_listPickMessage.end(),pSub);
-    if(m_listPickMessage.end() != pFindOne)
-    {
-        m_listPickMessage.erase(pFindOne);
-    }
+    m_listPickMessage.Remove(pSub);
 }
 
 void CToolSelector::PickID(unsigned int unID,unsigned int EventType)
 {
-    for(auto one : m_listPickMessage)
-    {
-        one->PickID(unID,EventType);
-    }
-}
-
-/// 创建工具
-void CToolSelector::CreateTool(const std::string &sInterface)
-{
-    /// 没有找到接口函数，则初始化一下
-    auto findOne = m_mapTypeFunc.find(sInterface);
-    if (m_mapTypeFunc.end() == findOne)
-    {
-        InitType(sInterface);
-    }
-
-    findOne = m_mapTypeFunc.find(sInterface);
-    if(m_mapTypeFunc.end() != findOne)
-    {
-        if(nullptr != m_pCurrentTool)
-        {
-            delete m_pCurrentTool;
-        }
-
-        m_pCurrentTool = findOne->second(m_pSceneGraph,this,sInterface);
-        if(nullptr != m_pCurrentTool)
-        {
-            m_pCurrentTool->InitTool();
-        }
-    }
-}
-
-/// 初始化类型
-void CToolSelector::InitType(const std::string &sInterface)
-{
-    auto findOne = m_mapTypeDllName.find(sInterface);
-    if (m_mapTypeDllName.end() != findOne)
-    {
-        std::string sInterfaceNameList;
-
-        auto pQueryFunc = reinterpret_cast<pQueryInterfaceFun>(QLibrary::resolve(findOne->second.c_str(),"QueryInterface"));
-        auto pCreateFun = reinterpret_cast<pCreateToolFun>(QLibrary::resolve(findOne->second.c_str(),"CreateTool"));
-
-        if (nullptr != pCreateFun && nullptr != pQueryFunc)
-        {
-            if(pQueryFunc(sInterfaceNameList))
-            {
-                std::istringstream is(sInterfaceNameList);
-                std::string sType;
-                while(is)
-                {
-                    is>>sType;
-                    m_mapTypeFunc[sType] = pCreateFun;
-                }
-            }
-            else
-            {
-                m_mapTypeFunc[sInterface] = pCreateFun;
-            }
-        }
-        else
-        {
-            osg::notify(osg::WARN)<<"加载"<<findOne->second<<" 失败"<<std::endl;
-        }
-    }
+    CapturePickID(unID,EventType)();
 }

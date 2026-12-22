@@ -31,8 +31,8 @@ public:
 public:
     ISceneGraph(SceneGraphType emType):m_emType(emType){}
     /**
-     * @brief 获取当前的显示类型
-     * @return
+     * @brief 获取场景创建时的初始配置，不表示当前地图类型或维度
+     * @return 初始场景类型，地图切换后保持不变
      */
     virtual SceneGraphType GetType() const{return(m_emType);};
 
@@ -69,10 +69,10 @@ public:
     virtual bool IsUnderQML() const{return(m_bUnderQml);}
 
     /**
-     * @brief 获取地图
-     * @return
-     * @attention 只有SCENEGRAPH_3D和SCENEGRAPH_2D
-     *            才能获取到有效的地图指针
+     * @brief 获取场景的地图管理接口
+     * @return 二维、三维及用户地图场景返回地图接口；普通用户场景可为空
+     * @attention 地图接口有效不代表已有生效地图，用户地图场景允许等待载入。
+     *            运行态地图类型由 IMap 管理，初始场景类型见 GetType()。
      */
     virtual IMap* GetMap()=0;
 
@@ -116,8 +116,10 @@ protected:
     /// 释放
     void Relase()
     {
-        delete m_pPlot;
         delete m_pTool;
+        m_pTool = nullptr;
+        delete m_pPlot;
+        m_pPlot = nullptr;
     }
 protected:
     bool              m_bUnderQml{false};

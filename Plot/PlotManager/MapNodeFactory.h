@@ -1,11 +1,15 @@
 #ifndef CMAPNODEFACTORY_H
 #define CMAPNODEFACTORY_H
 #include <QObject>
+#include <Inner/PluginLoader.h>
 #include <list>
-#include <map>
+#include <mutex>
+#include <string>
+#include <unordered_map>
 
 class ISceneNode;
 class ISceneGraph;
+class IOsgSceneNode;
 
 /**
  * @brief 判断节点是否可以删除
@@ -14,6 +18,9 @@ struct CanDeleteNode
 {
     int nTimes{};
     ISceneNode* pSceneNode{};
+    IOsgSceneNode* pOsgNode{};
+    bool bReady{};
+    bool bRetiring{};
 };
 
 class CMapNodeFactory:public QObject
@@ -44,7 +51,7 @@ public:
      * @brief 添加场景节点
      * @param pNode
      */
-    void InsertNode(ISceneNode* pNode);
+    bool InsertNode(ISceneNode* pNode);
 
     /**
      * @brief 根据模型ID获取模型
@@ -54,12 +61,6 @@ public:
     ISceneNode* FindNodeByID(unsigned int unPickID);
 
 protected:
-
-	/**
-	 * @brief 初始化类型
-	 */
-    void InitType(const std::string& sInterface);
-
     /**
      * @brief 定时处理
      */
@@ -67,21 +68,15 @@ protected:
 private:
     int   m_nTimerID{-1};
     ISceneGraph* m_pSceneGraph{};
+    bool m_bCollecting{};
+    bool m_bClosing{};
+    std::mutex m_nodesMutex;
+    unsigned m_activeFinds{};
 
     typedef ISceneNode* (*pCreateNodeFun)(ISceneGraph*,const std::string&);
-    typedef bool (*pDeleteNodeFun)(ISceneNode*);
-    typedef bool(*pQueryInterfaceFun)(std::string&);
-
-    struct MapSceneFun
-    {
-        pCreateNodeFun pCrete{};
-        pDeleteNodeFun pDelete{};
-    };
-
-    std::map<std::string,MapSceneFun> m_mapTypeFunc;
-
-    std::map<std::string, std::string> m_mapTypeDllName; /// 类型和dll的
+    ScenePlugins::Catalog<pCreateNodeFun> m_plugins;
     std::list<CanDeleteNode> m_allCreateNode;            /// 所有的节点
+    std::unordered_map<ISceneNode*,std::list<CanDeleteNode>::iterator> m_nodeIndex;
 };
 
 #endif // CMAPNODEFACTORY_H

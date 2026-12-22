@@ -3,15 +3,18 @@
 #include <SceneGraph/ISceneGraph.h>
 #include <Plot/IPlot.h>
 #include <ExternShape/MapExternLine.h>
+#include <Plot/NodeCreate.h>
 
 CMapExternLine::CMapExternLine(ISceneGraph *pSceneGraph):
     m_pSceneGraph(pSceneGraph)
 {
-    m_pMapLine = dynamic_cast<IMapLine*>(m_pSceneGraph->GetPlot()->CreateSceneNode("IMapLine"));
+    m_pMapLine = PlotCreate::Node<IMapLine>(m_pSceneGraph ? m_pSceneGraph->GetPlot() : nullptr,"IMapLine");
 }
 
 bool CMapExternLine::AddPoint(int nIndex, const ScenePos &rScenePos)
 {
+    if(!m_pMapLine)
+        return(false);
     if(nIndex <=0)
     {
         m_listAllPos.insert(m_listAllPos.begin(),rScenePos);
@@ -32,20 +35,26 @@ bool CMapExternLine::AddPoint(int nIndex, const ScenePos &rScenePos)
 }
 void CMapExternLine::SetColor(SceneColor color)
 {
+    if(!m_pMapLine)
+        return;
     m_pMapLine->GetDrawLine()->SetColor(color);
 }
 void CMapExternLine::SetLineWidth(float fLineWidth)
 {
+    if(!m_pMapLine)
+        return;
     m_pMapLine->GetDrawLine()->SetLineWidth(fLineWidth);
 }
 void CMapExternLine::SetVisible(bool bVisible)
 {
+    if(!m_pMapLine)
+        return;
     m_pMapLine->SetVisible(bVisible);
 }
 
 bool CMapExternLine::UpdatePoint(int nIndex, const ScenePos &rPos)
 {
-    if(nIndex<0 || nIndex >= m_listAllPos.size())
+    if(!m_pMapLine || nIndex<0 || nIndex >= m_listAllPos.size())
     {
         return(false);
     }
@@ -63,7 +72,7 @@ bool CMapExternLine::UpdatePoint(int nIndex, const ScenePos &rPos)
 
 bool CMapExternLine::DelPoint(int nIndex)
 {
-    if(nIndex<0 || nIndex >= m_listAllPos.size())
+    if(!m_pMapLine || nIndex<0 || nIndex >= m_listAllPos.size())
     {
         return(false);
     }
@@ -76,13 +85,15 @@ bool CMapExternLine::DelPoint(int nIndex)
 }
 ScenePos CMapExternLine::GetPoint(int nIndex)
 {
-    if(nIndex <0 || nIndex >m_listAllPos.size())
+    if(!m_pMapLine || nIndex <0 || nIndex >= m_listAllPos.size())
         return ScenePos();
 
     return m_listAllPos[nIndex];
 }
 void CMapExternLine::SetTerrainType(IMapSceneNode::MAP_TERRAIN type)
 {
+    if(!m_pMapLine)
+        return;
     m_pMapLine->SetTerrainType(type);
 
     mTerrainType = type;
@@ -90,6 +101,8 @@ void CMapExternLine::SetTerrainType(IMapSceneNode::MAP_TERRAIN type)
 }
 void CMapExternLine::SetMultPos(const std::vector<ScenePos> &posVec)
 {
+    if(!m_pMapLine)
+        return;
     m_listAllPos.clear();
     m_listAllPos =posVec;
 
@@ -98,6 +111,8 @@ void CMapExternLine::SetMultPos(const std::vector<ScenePos> &posVec)
 
 void CMapExternLine::PointUpdate()
 {
+    if(!m_pMapLine)
+        return;
     m_listVirtualPos.clear();
     if(m_listAllPos.size()<=1 ||m_dTessellation <=1.0f ||mTerrainType==IMapSceneNode::CLOSE_TERRAIN)
     {

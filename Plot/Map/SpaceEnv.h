@@ -9,6 +9,8 @@ class CSpaceEnv:public ImplSceneGroup<ISpaceEnv>
 {
 public:
     CSpaceEnv(ISceneGraph*);
+    ~CSpaceEnv() override;
+    void PrepareForRemoval() override;
 
     /**
      * @brief 设置视口主相机
@@ -39,9 +41,9 @@ public:
     const Math::CVector& GetSunPos(){return(m_vSun);}
 
     /**
-     * @brief 重写子类显隐控制
+     * @brief 在解锁后的帧更新中应用相机显隐
      */
-    void VisibleChanged();
+    void UpdateNodeFrame() override;
 protected:
     ISpaceBackGround* m_pSpaceBackGround{};
     bool              m_bShowSpaceBackGround{true};

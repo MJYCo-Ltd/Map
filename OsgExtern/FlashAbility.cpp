@@ -1,69 +1,54 @@
 #include <SceneGraph/ISceneGraph.h>
 #include <Inner/ILoadResource.h>
+#include <osg/Timer>
 #include "FlashAbility.h"
 
 void CFlashAbility::InitAbility()
 {
-    m_pCommonSceneNode->MergeStateSet(FLASH_DRAW_STATE);
-
-    m_pCommonSceneNode->AsOsgSceneNode()->GetOsgNode()->getOrCreateStateSet()
-            ->getOrCreateUniform("flashStartTime",osg::Uniform::FLOAT)->set((float)osg::Timer::instance()->time_s());
+    SetFlash(true);
 }
 
 void CFlashAbility::RemoveAbility()
 {
-    m_pCommonSceneNode->RemoveStateSet(FLASH_DRAW_STATE);
+    SetFlash(false);
 }
 
 void CFlashAbility::UpdateAbility()
 {
     ImplNodeAbility<IFlashAbility>::UpdateAbility();
+}
 
-    /// 闪射状态更改
-    if(m_bStatusChanged)
+unsigned CFlashAbility::StateBits() const
+{
+    std::lock_guard<std::mutex> lock(m_abilityMutex);
+    return m_bFlash ? unsigned(FLASH_DRAW_STATE) : 0u;
+}
+
+std::shared_ptr<const INodeAbility::FrameState> CFlashAbility::CaptureFrame()
+{
+    std::lock_guard<std::mutex> lock(m_abilityMutex);
+    auto frame = std::make_shared<INodeAbility::FrameState>();
+    if(!m_bFlash)
     {
-        int nFlashHZ=m_nFlashHZ;
-
-        if(nFlashHZ < 1)
-        {
-            nFlashHZ = -1;
-        }
-
-        if(nFlashHZ > 60)
-        {
-            nFlashHZ = 60;
-        }
-
-        /// 更新数据
-        m_pCommonSceneNode->AsOsgSceneNode()->GetOsgNode()->getOrCreateStateSet()
-                ->getOrCreateUniform("flashDurTime",osg::Uniform::FLOAT)->set(.5f/nFlashHZ);
-        m_pCommonSceneNode->AsOsgSceneNode()->GetOsgNode()->getOrCreateStateSet()
-                ->getOrCreateUniform("flashIntervalTime",osg::Uniform::FLOAT)->set(1.f/nFlashHZ);
-
-        m_bStatusChanged=false;
+        return frame;
     }
-
-    /// 闪烁颜色更改
-    if(m_bColorChanged)
+    if(!m_bStartTimeSet)
     {
-        m_pCommonSceneNode->AsOsgSceneNode()->GetOsgNode()->getOrCreateStateSet()
-                ->getOrCreateUniform("flashColor",osg::Uniform::FLOAT_VEC4)
-                ->set(osg::Vec4(m_stFlahColor.fR,m_stFlahColor.fG,m_stFlahColor.fB,m_stFlahColor.fA));
-
-        m_bColorChanged=false;
+        m_flashStartTime = static_cast<float>(osg::Timer::instance()->time_s());
+        m_bStartTimeSet = true;
     }
-
-    ///闪烁状态更改
-    if(m_bFlashChanged)
-    {
-        if(m_bFlash)
-        {
-            InitAbility();
-        }
-        else
-        {
-            m_pCommonSceneNode->RemoveStateSet(FLASH_DRAW_STATE);
-        }
-        m_bFlashChanged=false;
-    }
+    const int frequency = m_nFlashHZ <= 0 ? -1 :
+                          (m_nFlashHZ > 60 ? 60 : m_nFlashHZ);
+    frame->stateBits = FLASH_DRAW_STATE;
+    frame->uniforms.emplace_back(new osg::Uniform(
+                                     "flashStartTime",m_flashStartTime));
+    frame->uniforms.emplace_back(new osg::Uniform(
+                                     "flashDurTime",.5f / frequency));
+    frame->uniforms.emplace_back(new osg::Uniform(
+                                     "flashIntervalTime",1.f / frequency));
+    frame->uniforms.emplace_back(new osg::Uniform(
+                                     "flashColor",osg::Vec4(
+                                         m_stFlahColor.fR,m_stFlahColor.fG,
+                                         m_stFlahColor.fB,m_stFlahColor.fA)));
+    return frame;
 }

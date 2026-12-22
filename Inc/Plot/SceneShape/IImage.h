@@ -1,6 +1,8 @@
 #ifndef INTERFACE_IMAGE_HEARDER_H
 #define INTERFACE_IMAGE_HEARDER_H
 #include <string>
+#include <mutex>
+#include <utility>
 #include <Plot/SceneShape/IShape.h>
 
 class QImage;
@@ -45,19 +47,41 @@ public:
     /**
      * @brief 设置图片的大小
      */
-    void SetImageSize(const SceneImageSize& stImageSize)JUDGE_EQUAL_CALL_FUNCTION(stImageSize,m_stImageSize,ImageSizeChanged)
-    const SceneImageSize& ImageSize()const{return(m_stImageSize);}
+    void SetImageSize(const SceneImageSize& stImageSize)
+    {
+        std::lock_guard<std::mutex> lock(m_propertyMutex);
+        if(stImageSize != m_stImageSize)
+        {
+            m_stImageSize = stImageSize;
+            ImageSizeChanged();
+        }
+    }
+    SceneImageSize ImageSize()const{std::lock_guard<std::mutex> lock(m_propertyMutex);return(m_stImageSize);}
 
     /**
      * @brief 设置图片的路径
      */
-    void SetImagePath(const std::string& sImagePath)JUDGE_EQUAL_CALL_FUNCTION(sImagePath,m_sImagePath,ImagePathChanged)
-    const std::string& ImagePath()const{return(m_sImagePath);}
+    void SetImagePath(const std::string& sImagePath)
+    {
+        std::string path(sImagePath);
+        std::lock_guard<std::mutex> lock(m_propertyMutex);
+        m_sImagePath.swap(path);
+        // 相同路径也可能用于切回文件来源或重试失败的加载。
+        ImagePathChanged();
+    }
+    std::string ImagePath()const{std::lock_guard<std::mutex> lock(m_propertyMutex);return(m_sImagePath);}
 
     /**
      * @brief 设置内存图片
      */
-    void SetRGBAData(const RGBAData& rRGBAData)JUDGE_EQUAL_CALL_FUNCTION(rRGBAData,m_stRGBAData,ImageDataChanged)
+    void SetRGBAData(const RGBAData& rRGBAData)
+    {
+        // 先完成独占复制，再发布到渲染队列。
+        RGBAData snapshot(rRGBAData);
+        std::lock_guard<std::mutex> lock(m_propertyMutex);
+        m_stRGBAData.Swap(snapshot);
+        ImageDataChanged();
+    }
 
     /**
      * @brief 通过设置QImage设置图片内容
@@ -73,6 +97,7 @@ protected:
     virtual void ImageDataChanged()=0;
 
 protected:
+    // 来源、样式和待处理标志共用节点属性锁，帧内交接后再加载。
     std::string m_sImagePath;
     RGBAData    m_stRGBAData;
     SceneImageSize m_stImageSize;

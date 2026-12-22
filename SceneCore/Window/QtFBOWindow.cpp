@@ -9,6 +9,9 @@
 #include <QOpenGLContext>
 #include <QOpenGLFramebufferObject>
 #include <QOpenGLFunctions>
+#include <QSurfaceFormat>
+#include <osg/State>
+#include <osg/GLObjects>
 
 #include <QThread>
 
@@ -34,29 +37,85 @@ QtFBOWindow::QtFBOWindow(std::list<IWindowMessageObserver *> *pAllObserver)
     :osgViewer::GraphicsWindowEmbedded(0,0,C_WINDOW_WIDTH,C_WINDOW_HEIGHT)
     ,m_stWinSize(C_WINDOW_WIDTH,C_WINDOW_HEIGHT)
     ,m_pOffScreenSurface(new QOffscreenSurface)
-    ,m_pOpenglContext(new QOpenGLContext)
-    ,m_pAllOserver(pAllObserver)
 {
+    // 兼容已有构造调用，只复制初始登记，不借用外部容器。
+    if(pAllObserver != nullptr)
+    {
+        for(auto observer : *pAllObserver)
+        {
+            m_observers.Add(observer);
+        }
+    }
     getEventQueue()->windowResize(0, 0, m_stWinSize.width() , m_stWinSize.height());
 }
 
 QtFBOWindow::~QtFBOWindow()
 {
-    if(m_bInit)
+    BeginClose();
+    Q_ASSERT(!m_pOpenglContext);
+    delete m_pOffScreenSurface;
+}
+
+void QtFBOWindow::ReleaseGraphics()
+{
+    BeginClose();
+    ClearGraphics();
+}
+
+void QtFBOWindow::ClearGraphics(bool rebuild)
+{
+    m_bInit.store(false,std::memory_order_release);
+    bool current = false;
+    if(m_pOpenglContext)
     {
-        /// 关联设备上下文
-        if(m_bInitFBO)
+        Q_ASSERT(QThread::currentThread() == m_pOpenglContext->thread());
+        current = m_pOpenglContext->isValid() &&
+                (QOpenGLContext::currentContext() == m_pOpenglContext ||
+                 (!rebuild && m_pOpenglContext->makeCurrent(m_pOffScreenSurface)));
+    }
+    osg::State* state = rebuild && m_pOpenglContext ? getState() : nullptr;
+    if(state && current)
+    {
+        state->releaseGLObjects();
+        state->reset();
+        state->dirtyAllModes();
+        state->dirtyAllAttributes();
+        state->dirtyAllVertexArrays();
+    }
+    /// Qt 资源守卫负责在上下文失效时回收，失败时不调用 GL 接口。
+    delete m_pRenderFbo;
+    delete m_pDisplayFbo;
+    m_pRenderFbo = nullptr;
+    m_pDisplayFbo = nullptr;
+    if(state)
+    {
+        if(current)
         {
-            m_pOpenglContext->makeCurrent(m_pOffScreenSurface);
-            delete m_pRenderFbo;
-            delete m_pDisplayFbo;
+            osg::flushAllDeletedGLObjects(state->getContextID());
+        }
+        else
+        {
+            osg::discardAllGLObjects(state->getContextID());
+        }
+    }
+    if(m_pOpenglContext)
+    {
+        if(current)
+        {
             m_pOpenglContext->doneCurrent();
         }
-
-        /// 删除窗口
         delete m_pOpenglContext;
-        delete m_pOffScreenSurface;
+        m_pOpenglContext = nullptr;
     }
+    m_unTextureID.store(0,std::memory_order_release);
+    m_bInitFBO = false;
+    if(!rebuild)
+    {
+        m_bRealized = false;
+    }
+    m_bCanSwap.store(true,std::memory_order_release);
+    m_stTextureSize = QSize();
+    setDefaultFboId(0);
 }
 
 bool QtFBOWindow::isRealizedImplementation() const
@@ -67,7 +126,7 @@ bool QtFBOWindow::isRealizedImplementation() const
 /// 重设窗口大小
 void QtFBOWindow::ReSize(const QSize &rWinSize)
 {
-    if(m_stWinSize == rWinSize)
+    if(IsClosing() || m_stWinSize == rWinSize)
     {
         return;
     }
@@ -85,35 +144,74 @@ void QtFBOWindow::ReSize(const QSize &rWinSize)
 /// 初始化FBO
 bool QtFBOWindow::InitContext(QOpenGLContext *pToShareContext)
 {
-    /// 防止重复初始化
-    if(m_bInit)
+    if(IsClosing() || !pToShareContext || !pToShareContext->isValid() ||
+       !m_pRenderThread)
     {
-        return(m_bInit);
+        return false;
+    }
+    /// 已初始化只允许复用同一共享组；跨组重建必须经过 QtRender。
+    if(IsInit())
+    {
+        return m_pOpenglContext && m_pOpenglContext->isValid() &&
+                QOpenGLContext::areSharing(m_pOpenglContext,pToShareContext);
+    }
+    if(m_pOpenglContext)
+    {
+        return false;
+    }
+    m_pOpenglContext = CreateSharedContext(pToShareContext);
+    if(!m_pOpenglContext)
+    {
+        return false;
     }
 
-    /// 设置opengl设备上下文格式
-    m_pOpenglContext->setFormat(pToShareContext->format());
-    m_pOpenglContext->setShareContext(pToShareContext);
+    /// 读取方取得就绪信号后，才能访问已完成转交的上下文。
+    m_bInit.store(true,std::memory_order_release);
+    return true;
+}
 
-
-    m_bInit = m_pOpenglContext->create();
-
-    return(m_bInit);
+QOpenGLContext* QtFBOWindow::CreateSharedContext(QOpenGLContext* share)
+{
+    if(IsClosing() || !share || !share->isValid() || !m_pRenderThread ||
+       !m_pOffScreenSurface->isValid())
+    {
+        return nullptr;
+    }
+    QOpenGLContext* context = new QOpenGLContext;
+    context->setFormat(share->format());
+    context->setShareContext(share);
+    if(!context->create() || !context->isValid() ||
+       !QOpenGLContext::areSharing(context,share))
+    {
+        delete context;
+        return nullptr;
+    }
+    context->moveToThread(m_pRenderThread);
+    if(context->thread() != m_pRenderThread)
+    {
+        delete context;
+        return nullptr;
+    }
+    return context;
 }
 
 void QtFBOWindow::InitSurface(QThread *pThread)
 {
-    /// 设置渲染窗口格式
-    m_pOffScreenSurface->setFormat(m_pOpenglContext->format());
-    m_pOffScreenSurface->create();
-    m_pOpenglContext->moveToThread(pThread);
+    /// 离屏表面始终在窗口所有者线程创建和销毁。
+    m_pRenderThread = pThread;
+    if(!m_pOffScreenSurface->isValid() && !IsClosing())
+    {
+        m_pOffScreenSurface->setFormat(QSurfaceFormat::defaultFormat());
+        m_pOffScreenSurface->create();
+    }
 }
 
 ///
 uint QtFBOWindow::GetFBOTextureID()
 {
-    m_bCanSwap=true;
-    return(m_unTextureID);
+    const uint texture = m_unTextureID.load(std::memory_order_acquire);
+    m_bCanSwap.store(true,std::memory_order_release);
+    return texture;
 }
 
 bool QtFBOWindow::realizeImplementation()
@@ -135,7 +233,11 @@ bool QtFBOWindow::realizeImplementation()
 /// 关联设备上下文
 bool QtFBOWindow::makeCurrentImplementation()
 {
-    m_pOpenglContext->makeCurrent(m_pOffScreenSurface);
+    if(!IsInit() || !m_pOpenglContext ||
+       !m_pOpenglContext->makeCurrent(m_pOffScreenSurface))
+    {
+        return false;
+    }
     if(!m_bInitFBO)
     {
         InitFBO();
@@ -151,6 +253,11 @@ bool QtFBOWindow::makeCurrentImplementation()
 /// 释放设备上下文
 bool QtFBOWindow::releaseContextImplementation()
 {
+    if(!IsInit() || !m_pOpenglContext ||
+       QOpenGLContext::currentContext() != m_pOpenglContext)
+    {
+        return false;
+    }
     /// 调用默认的设备
     QOpenGLFramebufferObject::bindDefault();
     m_pOpenglContext->doneCurrent();
@@ -161,14 +268,19 @@ bool QtFBOWindow::releaseContextImplementation()
 /// 交换帧缓存区
 void QtFBOWindow::swapBuffersImplementation()
 {
+    if(!IsInit() || !m_pOpenglContext || !m_pRenderFbo ||
+       QOpenGLContext::currentContext() != m_pOpenglContext)
+    {
+        return;
+    }
     m_pOpenglContext->functions()->glFinish();
 
-    m_unTextureID = m_pRenderFbo->texture();
+    m_unTextureID.store(m_pRenderFbo->texture(),std::memory_order_release);
 
-    if(m_bCanSwap)
+    /// 原子领取交换请求，领取之后到达的新请求留给下一帧。
+    if(m_bCanSwap.exchange(false,std::memory_order_acq_rel))
     {
         qSwap(m_pRenderFbo, m_pDisplayFbo);
-        m_bCanSwap=false;
     }
 }
 
@@ -216,9 +328,6 @@ void QtFBOWindow::keyboardModifiers(QInputEvent *event)
 
 void QtFBOWindow::KeyPress(QKeyEvent *event)
 {
-    auto iter = m_pAllOserver->begin();
-    auto tmpIter = iter;
-
     int nKey = QtEventdMap::GetInstance()->ChangeKeyEvent(event);
 
     int nQtKey = nKey;
@@ -227,12 +336,10 @@ void QtFBOWindow::KeyPress(QKeyEvent *event)
         nQtKey = event->key();
     }
     int modkey = event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier);
-    for(;iter != m_pAllOserver->end(); )
+    m_observers.Notify([nQtKey,modkey](IWindowMessageObserver* observer)
     {
-        ++tmpIter;
-        (*iter)->KeyDown(nQtKey,modkey);
-        iter = tmpIter;
-    }
+        observer->KeyDown(nQtKey,modkey);
+    });
 
     keyboardModifiers(event);
     getEventQueue()->keyPress(nKey);
@@ -240,9 +347,6 @@ void QtFBOWindow::KeyPress(QKeyEvent *event)
 
 void QtFBOWindow::KeyUp(QKeyEvent *event)
 {
-    auto iter = m_pAllOserver->begin();
-    auto tmpIter = iter;
-
     int nKey = QtEventdMap::GetInstance()->ChangeKeyEvent(event);
 
     if(event->text().isEmpty())
@@ -250,12 +354,10 @@ void QtFBOWindow::KeyUp(QKeyEvent *event)
         nKey = event->key();
     }
     int modkey = event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier);
-    for(;iter != m_pAllOserver->end(); )
+    m_observers.Notify([nKey,modkey](IWindowMessageObserver* observer)
     {
-        ++tmpIter;
-        (*iter)->KeyUp(nKey,modkey);
-        iter = tmpIter;
-    }
+        observer->KeyUp(nKey,modkey);
+    });
 
     keyboardModifiers(event);
     getEventQueue()->keyRelease(nKey);
@@ -268,15 +370,11 @@ void QtFBOWindow::MouseDouble(QMouseEvent *event, qreal rScal)
     m_rMouseX = event->x()*rScal;
     m_rMouseY = event->y()*rScal;
 
-    auto iter = m_pAllOserver->begin();
-    auto tmpIter = iter;
     MouseButtonMask mask = ChangeMouseType(event);
-    for(;iter != m_pAllOserver->end(); )
+    m_observers.Notify([this,mask](IWindowMessageObserver* observer)
     {
-        ++tmpIter;
-        (*iter)->MouseDblClick(mask,m_rMouseX,m_rMouseY);
-        iter = tmpIter;
-    }
+        observer->MouseDblClick(mask,m_rMouseX,m_rMouseY);
+    });
 
     keyboardModifiers(event);
     getEventQueue()->mouseDoubleButtonPress(m_rMouseX,m_rMouseY,QtEventdMap::GetInstance()->ChangeMouseEvent(event));
@@ -290,16 +388,11 @@ void QtFBOWindow::MousePress(QMouseEvent *event,qreal rScal)
     m_rMouseX = event->x()*rScal;
     m_rMouseY = event->y()*rScal;
 
-    auto iter = m_pAllOserver->begin();
-    auto tmpIter = iter;
-
     MouseButtonMask mask = ChangeMouseType(event);
-    for(;iter != m_pAllOserver->end(); )
+    m_observers.Notify([this,mask](IWindowMessageObserver* observer)
     {
-        ++tmpIter;
-        (*iter)->MouseDown(mask,m_rMouseX,m_rMouseY);
-        iter = tmpIter;
-    }
+        observer->MouseDown(mask,m_rMouseX,m_rMouseY);
+    });
 
     keyboardModifiers(event);
     getEventQueue()->mouseButtonPress(m_rMouseX, m_rMouseY, QtEventdMap::GetInstance()->ChangeMouseEvent(event));
@@ -313,16 +406,11 @@ void QtFBOWindow::MouseUp(QMouseEvent *event,qreal rScal)
     m_rMouseX = event->x()*rScal;
     m_rMouseY = event->y()*rScal;
 
-    auto iter = m_pAllOserver->begin();
-    auto tmpIter = iter;
-
     MouseButtonMask mask = ChangeMouseType(event);
-    for(;iter != m_pAllOserver->end(); )
+    m_observers.Notify([this,mask](IWindowMessageObserver* observer)
     {
-        ++tmpIter;
-        (*iter)->MouseUp(mask,m_rMouseX,m_rMouseY);
-        iter = tmpIter;
-    }
+        observer->MouseUp(mask,m_rMouseX,m_rMouseY);
+    });
 
     keyboardModifiers(event);
     getEventQueue()->mouseButtonRelease(m_rMouseX, m_rMouseY, QtEventdMap::GetInstance()->ChangeMouseEvent(event));
@@ -336,15 +424,11 @@ void QtFBOWindow::MouseMove(QMouseEvent *event,qreal rScal)
     m_rMouseX = event->x()*rScal;
     m_rMouseY = event->y()*rScal;
 
-    auto iter = m_pAllOserver->begin();
-    auto tmpIter = iter;
     MouseButtonMask mask = ChangeMouseType(event);
-    for(;iter != m_pAllOserver->end(); )
+    m_observers.Notify([this,mask](IWindowMessageObserver* observer)
     {
-        ++tmpIter;
-        (*iter)->MouseMove(mask,m_rMouseX,m_rMouseY);
-        iter = tmpIter;
-    }
+        observer->MouseMove(mask,m_rMouseX,m_rMouseY);
+    });
 
     keyboardModifiers(event);
     getEventQueue()->mouseMotion(m_rMouseX, m_rMouseY);
@@ -356,14 +440,10 @@ void QtFBOWindow::HoverMove(QHoverEvent *event, qreal rScal)
     m_rMouseX = event->pos().x()*rScal;
     m_rMouseY = event->pos().y()*rScal;
 
-    auto iter = m_pAllOserver->begin();
-    auto tmpIter = iter;
-    for(;iter != m_pAllOserver->end(); )
+    m_observers.Notify([this](IWindowMessageObserver* observer)
     {
-        ++tmpIter;
-        (*iter)->MouseMove(UNKNOWN_BUTTON,m_rMouseX,m_rMouseY);
-        iter = tmpIter;
-    }
+        observer->MouseMove(UNKNOWN_BUTTON,m_rMouseX,m_rMouseY);
+    });
 
     keyboardModifiers(event);
     getEventQueue()->mouseMotion(m_rMouseX, m_rMouseY);
@@ -375,28 +455,20 @@ void QtFBOWindow::Drop(QDropEvent *event, qreal rScal)
     m_rMouseX = event->pos().x()*rScal;
     m_rMouseY = event->pos().y()*rScal;
 
-    auto iter = m_pAllOserver->begin();
-    auto tmpIter = iter;
-    for(;iter != m_pAllOserver->end(); )
+    m_observers.Notify([this](IWindowMessageObserver* observer)
     {
-        ++tmpIter;
-        (*iter)->MouseMove(UNKNOWN_BUTTON,m_rMouseX,m_rMouseY);
-        iter = tmpIter;
-    }
+        observer->MouseMove(UNKNOWN_BUTTON,m_rMouseX,m_rMouseY);
+    });
 
     getEventQueue()->mouseMotion(m_rMouseX, m_rMouseY);
 }
 
 void QtFBOWindow::WheelEvent(QWheelEvent *event)
 {
-    auto iter = m_pAllOserver->begin();
-    auto tmpIter = iter;
-    for(;iter != m_pAllOserver->end(); )
+    m_observers.Notify([event](IWindowMessageObserver* observer)
     {
-        ++tmpIter;
-        (*iter)->WheelMove(event->pixelDelta().y());
-        iter = tmpIter;
-    }
+        observer->WheelMove(event->pixelDelta().y());
+    });
 
     keyboardModifiers(event);
     getEventQueue()->mouseScroll(QtEventdMap::GetInstance()->ChangeWheelEvent(event));
@@ -405,8 +477,7 @@ void QtFBOWindow::WheelEvent(QWheelEvent *event)
 /// 触屏消息
 void QtFBOWindow::TouchEvent(QTouchEvent *event)
 {
-    static int snID;
-    snID = 0;
+    int snID = 0;
     QList<QTouchEvent::TouchPoint> touchPoints = event->touchPoints();
     m_vTouchInfo.resize(touchPoints.size());
     osg::ref_ptr<osgGA::GUIEventAdapter> osgEvent(nullptr);
@@ -436,14 +507,10 @@ void QtFBOWindow::TouchEvent(QTouchEvent *event)
             ++snID;
         }
 
-        auto iter = m_pAllOserver->begin();
-        auto tmpIter = iter;
-        for(;iter != m_pAllOserver->end(); )
+        m_observers.Notify([this,snID](IWindowMessageObserver* observer)
         {
-            ++tmpIter;
-            (*iter)->TouchPointPress(snID,m_vTouchInfo);
-            iter = tmpIter;
-        }
+            observer->TouchPointPress(snID,m_vTouchInfo);
+        });
     }
         break;
     case Qt::TouchPointReleased:
@@ -470,14 +537,10 @@ void QtFBOWindow::TouchEvent(QTouchEvent *event)
             ++snID;
         }
 
-        auto iter = m_pAllOserver->begin();
-        auto tmpIter = iter;
-        for(;iter != m_pAllOserver->end(); )
+        m_observers.Notify([this,snID](IWindowMessageObserver* observer)
         {
-            ++tmpIter;
-            (*iter)->TouchPointReleased(snID,m_vTouchInfo);
-            iter = tmpIter;
-        }
+            observer->TouchPointReleased(snID,m_vTouchInfo);
+        });
     }
         break;
     default:
@@ -505,14 +568,10 @@ void QtFBOWindow::TouchEvent(QTouchEvent *event)
             ++snID;
         }
 
-        auto iter = m_pAllOserver->begin();
-        auto tmpIter = iter;
-        for(;iter != m_pAllOserver->end(); )
+        m_observers.Notify([this,snID](IWindowMessageObserver* observer)
         {
-            ++tmpIter;
-            (*iter)->TouchPointMove(snID,m_vTouchInfo);
-            iter = tmpIter;
-        }
+            observer->TouchPointMove(snID,m_vTouchInfo);
+        });
     }
         break;
     }

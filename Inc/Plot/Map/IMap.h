@@ -2,6 +2,7 @@
 #define INTERFACE_MAP_HEARDER_H
 
 #include <list>
+#include <mutex>
 #include <string>
 #include <SceneGraph/ISceneGroup.h>
 #include <Plot/Map/MapType.h>
@@ -29,6 +30,8 @@ public:
      * @brief 通过文件初始化地图
      * @param sFileName 文件路径
      * @param bRef      是否是相对路径
+     * @param bRefresh  仅本次请求强制重读资源
+     * @return 同步加载及校验成功并已受理；下一帧生效，失败保留原地图和合法候选
      */
     virtual bool LoadUserMap(const std::string& sFileName,bool bRef=true,bool bRefresh=false)=0;
 
@@ -72,10 +75,17 @@ public:
     virtual MapLayers GetMapLayers() const =0;
 
     /**
-     * @brief 控制地图图层显隐
+     * @brief 切换指定图层的最新请求可见状态，下一帧生效
      * @param  要控制的图层名称
      */
     virtual void SetLayerVisible(const std::string&)=0;
+
+    /**
+     * @brief 请求指定图层显示或隐藏，下一帧生效；同名业务层优先
+     * @param sLayerName 图层名称；为空、不存在或不支持显隐时无操作
+     * @param visible true 显示，false 隐藏
+     */
+    virtual void SetLayerVisible(const std::string& sLayerName,bool visible)=0;
 
     /**
      * @brief 创建一个图层
@@ -105,9 +115,10 @@ public:
     virtual void ClearLayers()=0;
 
     /**
-     * @brief 更改地图类型
+     * @brief 请求切换默认地图，下一帧生效；用户地图模式通过 LoadUserMap 替换
      */
     virtual void ChangeMapType(MapType)=0;
+    /// 返回已生效类型；无地图或用户地图均为 MAP_USER，不表示实际维度。
     virtual MapType GetMapType()const=0;
 
     /**
@@ -154,7 +165,17 @@ public:
      * @brief 更新时间
      * @arg   约简儒略日
      */
-    void UpdateDate(double dMJD)JUDGE_DOUBLE_CALL_FUNCTION(dMJD,m_dMJD,DateChanged)
+    void UpdateDate(double dMJD)
+    {
+        std::lock_guard<std::mutex> lock(m_propertyMutex);
+        // 即使数值与初值相同，也代表用户显式指定了日期。
+        m_hasExplicitDate = true;
+        if(dMJD != m_dMJD)
+        {
+            m_dMJD = dMJD;
+            DateChanged();
+        }
+    }
 
     virtual double getSimulationTime()=0;
 
@@ -165,8 +186,10 @@ public:
     virtual double getEvelation(double,double)=0;
 protected:
     virtual ~IMap(){}
+    // 调用方已持有属性锁，实现只设置本批日期变更标记。
     virtual void DateChanged()=0;
 protected:
+    bool m_hasExplicitDate{false};
     double m_dMJD{};
 };
 

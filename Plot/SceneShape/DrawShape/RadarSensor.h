@@ -20,6 +20,15 @@ public:
      */
     void SetRadarData(const std::string& sFilePath,bool bIsRef);
 protected:
+    void CaptureFrameProperties() override
+    {
+        ImplSceneSensor<IRadarSensor>::CaptureFrameProperties();
+        if(m_frameShapeChanged)
+        {
+            m_frameMaxDis = m_dMaxDis;
+        }
+    }
+
     void CreateShape();
     void UpdateShape();
 
@@ -27,6 +36,7 @@ protected:
     void CreateGeomery(double dRad, const Flank &vFlank);
 protected:
     double m_dMaxDis{};
+    double m_frameMaxDis{};
 };
 
 #endif // CRADARSENSOR_H

@@ -5,6 +5,9 @@
 #include <string>
 #include <cmath>
 #include <cfloat>
+#include <cstddef>
+#include <limits>
+#include <utility>
 
 /// 判断浮点数相等的宏
 #define JUDGE_DOUBLE_EQUAL(VA,VB) (fabs(VA-VB)<DBL_EPSILON)
@@ -202,35 +205,73 @@ struct RGBAData
 
     RGBAData(){}
 
-    RGBAData(const RGBAData& rOther)
+    /// 旧调用方可以省略长度；显式长度必须与紧密 RGBA8 一致。
+    size_t ByteSize() const
     {
-        unWidth = rOther.unWidth;
-        unHeight = rOther.unHeight;
-        bFlipVertically = rOther.bFlipVertically;
+        if(!pRGBAData || !unWidth || !unHeight)
+        {
+            return 0;
+        }
+        const size_t limit = (std::numeric_limits<unsigned int>::max)();
+        const size_t width = unWidth;
+        const size_t height = unHeight;
+        if(width > limit / 4 / height)
+        {
+            return 0;
+        }
+        const size_t size = width * height * 4;
+        return unDataSize == 0 || unDataSize == size ? size : 0;
+    }
 
-        int nSize = unWidth*unHeight*4;
-        pRGBAData = new unsigned char[nSize]();
-        memcpy(pRGBAData,rOther.pRGBAData,nSize);
-        sInnerName = rOther.sInnerName;
+    RGBAData(const RGBAData& rOther):
+        unWidth(rOther.unWidth),
+        unHeight(rOther.unHeight),
+        bFlipVertically(rOther.bFlipVertically),
+        sInnerName(rOther.sInnerName)
+    {
+        const size_t size = rOther.ByteSize();
+        if(size)
+        {
+            pRGBAData = new unsigned char[size];
+            memcpy(pRGBAData,rOther.pRGBAData,size);
+            unDataSize = static_cast<unsigned int>(size);
+        }
+    }
+
+    RGBAData(RGBAData&& rOther) noexcept
+    {
+        Swap(rOther);
+    }
+
+    void Swap(RGBAData& rOther) noexcept
+    {
+        using std::swap;
+        swap(unWidth,rOther.unWidth);
+        swap(unHeight,rOther.unHeight);
+        swap(unDataSize,rOther.unDataSize);
+        swap(pRGBAData,rOther.pRGBAData);
+        swap(bFlipVertically,rOther.bFlipVertically);
+        sInnerName.swap(rOther.sInnerName);
     }
 
     RGBAData& operator=(const RGBAData& rOther)
     {
-        if(&rOther == this)
+        if(&rOther != this)
         {
-            return(*this);
+            RGBAData copy(rOther);
+            Swap(copy);
         }
-        else
-        {
-            unWidth = rOther.unWidth;
-            unHeight = rOther.unHeight;
-            bFlipVertically = rOther.bFlipVertically;
+        return *this;
+    }
 
-            int nSize = unWidth*unHeight*4;
-            pRGBAData = new unsigned char[nSize]();
-            memcpy(pRGBAData,rOther.pRGBAData,nSize);
-            sInnerName = rOther.sInnerName;
+    RGBAData& operator=(RGBAData&& rOther) noexcept
+    {
+        if(&rOther != this)
+        {
+            RGBAData moved(std::move(rOther));
+            Swap(moved);
         }
+        return *this;
     }
     ~RGBAData()
     {
@@ -244,11 +285,16 @@ struct RGBAData
             return (true);
         }
 
+        const size_t size = ByteSize();
+        const size_t otherSize = rOther.ByteSize();
         return(unWidth == rOther.unWidth
                && unHeight == rOther.unHeight
-               && pRGBAData == rOther.pRGBAData
                && bFlipVertically == rOther.bFlipVertically
-               && sInnerName == rOther.sInnerName);
+               && sInnerName == rOther.sInnerName
+               && size == otherSize
+               && (size ? memcmp(pRGBAData,rOther.pRGBAData,size) == 0 :
+                   (unDataSize == rOther.unDataSize &&
+                    pRGBAData == rOther.pRGBAData)));
     }
 
     bool operator !=(const RGBAData& rOther)const

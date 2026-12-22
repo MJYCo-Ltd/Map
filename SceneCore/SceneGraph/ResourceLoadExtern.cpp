@@ -12,7 +12,32 @@
 #include <osg/PolygonOffset>
 #include <osgViewer/View>
 #include <SceneGraph/SceneType.h>
+#include <osg/Geometry>
+#include <cstring>
+#include <limits>
 #include "ResourceLod.h"
+
+namespace
+{
+/// 按最终目标行顺序计算摘要，忽略源行的填充字节。
+uint HashRGBAPixels(unsigned width, unsigned height, const unsigned char* pixels,
+                    std::size_t stride, bool flipVertically)
+{
+    const std::size_t rowBytes = static_cast<std::size_t>(width) * 4;
+    uint hash = (2166136261u ^ width) * 16777619u;
+    hash = (hash ^ height) * 16777619u;
+    for(unsigned y = 0; y < height; ++y)
+    {
+        const unsigned sourceY = flipVertically ? height - 1 - y : y;
+        const unsigned char* row = pixels + stride * sourceY;
+        for(std::size_t x = 0; x < rowBytes; ++x)
+        {
+            hash = (hash ^ row[x]) * 16777619u;
+        }
+    }
+    return hash;
+}
+}
 
 class ViewPortChanged:public osg::StateSet::Callback
 {
@@ -44,13 +69,14 @@ private:
 };
 
 /// 根据类型创建渲染状态
-osg::StateSet* CResourceLod::GetOrCreateStateSet(unsigned unType)
+osg::ref_ptr<osg::StateSet> CResourceLod::GetOrCreateStateSet(unsigned unType)
 {
     if(0 == unType)
     {
         return(nullptr);
     }
 
+    std::unique_lock<std::recursive_mutex> lock(m_cacheMutex);
     auto pFindone = m_mapType2StateSets.find(unType);
     if(m_mapType2StateSets.end() != pFindone)
     {
@@ -58,7 +84,8 @@ osg::StateSet* CResourceLod::GetOrCreateStateSet(unsigned unType)
     }
     else
     {
-        osg::StateSet* pStateSet=new osg::StateSet;
+        lock.unlock();
+        osg::ref_ptr<osg::StateSet> pStateSet=new osg::StateSet;
 
         /// 开启光照
         if(unType & LIGHTING_STATE)
@@ -112,233 +139,234 @@ osg::StateSet* CResourceLod::GetOrCreateStateSet(unsigned unType)
         /// 添加全局着色器
         if(unType & GLOBAL_DRAW_STATE)
         {
-            LoadShader("GLSL/Global.glsl",pStateSet);
+            LoadShader("GLSL/Global.glsl",pStateSet.get());
         }
 
         /// 添加闪烁着色器
         if(unType & FLASH_DRAW_STATE)
         {
-            LoadShader("GLSL/Flash.glsl",pStateSet);
+            LoadShader("GLSL/Flash.glsl",pStateSet.get());
         }
 
         /// 添加大气着色器
         if(unType & ATMOSPHERE_DRAW_STATE)
         {
-            LoadShader("GLSL/Atmosphere.glsl",pStateSet);
+            LoadShader("GLSL/Atmosphere.glsl",pStateSet.get());
         }
 
         /// 添加点着色器
         if(unType & POINT_DRAW_STATE)
         {
-            LoadShader("GLSL/Point.glsl",pStateSet);
+            LoadShader("GLSL/Point.glsl",pStateSet.get());
         }
 
         /// 添加线着色器
         if(unType & LINE_DRAW_STATE)
         {
-            LoadShader("GLSL/Line.glsl",pStateSet);
+            LoadShader("GLSL/Line.glsl",pStateSet.get());
         }
 
         /// 添加脉冲波着色器
         if(unType & PULSE_DRAW_STATE)
         {
-            LoadShader("GLSL/Pulse.glsl",pStateSet);
+            LoadShader("GLSL/Pulse.glsl",pStateSet.get());
         }
 
         /// 添加恒星着色器
         if(unType & STAR_DRAW_STATE)
         {
-            LoadShader("GLSL/Star.glsl",pStateSet);
+            LoadShader("GLSL/Star.glsl",pStateSet.get());
         }
 
         /// 添加太空着色器
         if(unType & SPACEENV_STATE)
         {
-            LoadShader("GLSL/SpaceEnv.glsl",pStateSet);
+            LoadShader("GLSL/SpaceEnv.glsl",pStateSet.get());
         }
 
         /// 添加冯氏光照着色器
         if(unType & PHONGLIGHTING_STATE)
         {
-            LoadShader("GLSL/PhongLighting.glsl",pStateSet);
+            LoadShader("GLSL/PhongLighting.glsl",pStateSet.get());
         }
 
         /// 添加视域分析着色器
         if(unType & VISUAL_STATE)
         {
-            LoadShader("GLSL/Visual.glsl",pStateSet);
+            LoadShader("GLSL/Visual.glsl",pStateSet.get());
         }
 
         /// 添加平定模型着色器
         if(unType & FLAT_STATE)
         {
-            LoadShader("GLSL/Flat.glsl",pStateSet);
+            LoadShader("GLSL/Flat.glsl",pStateSet.get());
         }
 
         if(unType &DEPTH_TEST_OFF)
         {
             pStateSet->setMode(GL_DEPTH_TEST,osg::StateAttribute::OFF);
         }
-        m_mapType2StateSets[unType] = pStateSet;
-        return(pStateSet);
+        lock.lock();
+        return m_mapType2StateSets.emplace(unType,pStateSet).first->second;
     }
 }
 
-/// 计算QImage的统一变量
+/// 展示标识与内存缓存使用相同的最终像素摘要，摘要不承担判等。
 uint CResourceLod::UniqueImage(const QImage& rQImage)
 {
-    uint uHash(0);
-
-    /// 此方法copy自QImage的判等运算符
-    QImage::Format emFormat = rQImage.format();
-    if (emFormat != QImage::Format_RGB32)
+    const QImage image = rQImage.convertToFormat(QImage::Format_RGBA8888);
+    if(image.isNull())
     {
-        if(emFormat >= QImage::Format_ARGB32)
-        {
-            const int n = rQImage.width() * rQImage.depth() / 8;
-            const uchar *bits = rQImage.constBits();
-            if (n == rQImage.bytesPerLine())
-            {
-                for(int i=rQImage.sizeInBytes()-1;i>-1;--i)
-                {
-                    uHash += bits[i];
-                    uHash += (uHash << 10);
-                    uHash ^= (uHash >> 6);
-                }
-            }
-            else
-            {
-                for (int y = 0; y < rQImage.height(); ++y)
-                {
-                    bits = rQImage.scanLine(y);
-                    for(int i=n-1;i>-1;--i)
-                    {
-                        uHash += bits[i];
-                        uHash += (uHash << 10);
-                        uHash ^= (uHash >> 6);
-                    }
-                }
-            }
-        }
-        else
-        {
-            const int w = rQImage.width();
-            const int h = rQImage.height();
-            QVector<QRgb> colortable = rQImage.colorTable();
-            for (int y=0; y<h; ++y)
-            {
-                for (int x=0; x<w; ++x)
-                {
-                    uHash += colortable[rQImage.pixelIndex(x, y)];
-                    uHash += (uHash << 10);
-                    uHash ^= (uHash >> 6);
-                }
-            }
-        }
-    }
-    else
-    {
-        for(int l = rQImage.height()-1; l >-1 ; --l)
-        {
-            int w = rQImage.width();
-            const uint *p1 = reinterpret_cast<const uint*>(rQImage.scanLine(l));
-            while (w--)
-            {
-                uHash += *p1++;
-                uHash += (uHash << 10);
-                uHash ^= (uHash >> 6);
-            }
-        }
+        return 0;
     }
 
-    return(uHash);
+    return HashRGBAPixels(static_cast<unsigned>(image.width()),
+                          static_cast<unsigned>(image.height()),image.constBits(),
+                          static_cast<std::size_t>(image.bytesPerLine()),true);
 }
 
 /// 将QImage转成OsgImage
-osg::Image *CResourceLod::LoadImage(const QImage &rQImage)
+osg::ref_ptr<osg::Image> CResourceLod::LoadImage(const QImage &rQImage)
 {
-    uint uHashKey = UniqueImage(rQImage);
-    auto pFindOne = m_mapQtImage.find(uHashKey);
-    if(m_mapQtImage.end() != pFindOne)
+    if(rQImage.isNull())
     {
-        return(pFindOne->second);
+        return nullptr;
     }
-    else
+
+    const QImage image = rQImage.convertToFormat(QImage::Format_RGBA8888);
+    if(image.isNull())
     {
-        if(rQImage.format() != QImage::Format_RGBA8888)
-        {
-            QImage tmpImage = rQImage.convertToFormat(QImage::Format_RGBA8888);
-            uHashKey = UniqueImage(tmpImage);
-            return(TransformQImage(uHashKey,tmpImage));
-        }
-        else
-        {
-            return(TransformQImage(uHashKey,rQImage));
-        }
+        return nullptr;
     }
+    return LoadRGBAImage(static_cast<unsigned>(image.width()),
+                         static_cast<unsigned>(image.height()),image.constBits(),
+                         static_cast<std::size_t>(image.bytesPerLine()),true);
 }
 
 /// 将根据内存中的数据构建图片
-osg::Image *CResourceLod::LoadImage(const RGBAData *rImageData)
+osg::ref_ptr<osg::Image> CResourceLod::LoadImage(const RGBAData *rImageData)
 {
-    auto pFindOne = m_mapImage.find(rImageData->sInnerName);
-    if(m_mapImage.end() != pFindOne)
+    if(!rImageData || rImageData->ByteSize() == 0)
     {
-        return(pFindOne->second);
+        return nullptr;
     }
-    else
+
+    return LoadRGBAImage(rImageData->unWidth,rImageData->unHeight,
+                         rImageData->pRGBAData,
+                         static_cast<std::size_t>(rImageData->unWidth) * 4,
+                         rImageData->bFlipVertically);
+}
+
+/// 所有内存来源统一复制最终像素，名称和短摘要均不能单独判定命中。
+osg::ref_ptr<osg::Image> CResourceLod::LoadRGBAImage(
+    unsigned width, unsigned height, const unsigned char* pixels,
+    std::size_t stride, bool flipVertically)
+{
+    if(!pixels || width == 0 || height == 0
+        || width > static_cast<unsigned>((std::numeric_limits<int>::max)())
+        || height > static_cast<unsigned>((std::numeric_limits<int>::max)())
+        || width > (std::numeric_limits<unsigned int>::max)() / 4u / height)
     {
-        int size = rImageData->unWidth*4;
-        unsigned char* pTempBuffer = new unsigned char[size]();
-        if(rImageData->bFlipVertically)
+        return nullptr;
+    }
+
+    const std::size_t rowBytes = static_cast<std::size_t>(width) * 4;
+    if(stride < rowBytes
+        || (height > 1 && stride > ((std::numeric_limits<std::size_t>::max)() - rowBytes) / (height - 1)))
+    {
+        return nullptr;
+    }
+    const std::size_t byteSize = rowBytes * height;
+    const uint hash = HashRGBAPixels(width,height,pixels,stride,flipVertically);
+
+    std::lock_guard<std::recursive_mutex> lock(m_cacheMutex);
+    const auto bucket = m_mapQtImage.equal_range(hash);
+    for(auto found = bucket.first; found != bucket.second; ++found)
+    {
+        const auto& image = found->second;
+        if(image.valid() && image->s() == static_cast<int>(width)
+            && image->t() == static_cast<int>(height) && image->r() == 1
+            && image->getPixelFormat() == GL_RGBA
+            && image->getDataType() == GL_UNSIGNED_BYTE
+            && image->getTotalSizeInBytes() == byteSize && image->data())
         {
-            for(int i=rImageData->unHeight-1,j=0; i>j; --i,++j)
+            bool samePixels = true;
+            for(unsigned y = 0; y < height; ++y)
             {
-                memcpy(pTempBuffer,rImageData->pRGBAData+j*size,size);
-                memcpy(rImageData->pRGBAData+j*size,rImageData->pRGBAData+i*size,size);
-                memcpy(rImageData->pRGBAData+i*size,pTempBuffer,size);
+                const unsigned sourceY = flipVertically ? height - 1 - y : y;
+                if(std::memcmp(image->data(0,static_cast<int>(y)),
+                               pixels + stride * sourceY,rowBytes) != 0)
+                {
+                    samePixels = false;
+                    break;
+                }
+            }
+            if(samePixels)
+            {
+                return image;
             }
         }
-        delete[]pTempBuffer;
-
-        osg::ref_ptr<osg::Image> pImage = new osg::Image;
-        pImage->setImage(rImageData->unWidth, rImageData->unHeight, 1,
-                         GL_RGBA,GL_RGBA, GL_UNSIGNED_BYTE,rImageData->pRGBAData,osg::Image::NO_DELETE);
-        return(pImage);
     }
+
+    osg::ref_ptr<osg::Image> image = new osg::Image;
+    image->allocateImage(static_cast<int>(width),static_cast<int>(height),1,
+                         GL_RGBA,GL_UNSIGNED_BYTE,1);
+    if(!image->data())
+    {
+        return nullptr;
+    }
+    for(unsigned y = 0; y < height; ++y)
+    {
+        const unsigned sourceY = flipVertically ? height - 1 - y : y;
+        std::memcpy(image->data(0,static_cast<int>(y)),
+                    pixels + stride * sourceY,rowBytes);
+    }
+    m_mapQtImage.emplace(hash,image);
+    return image;
 }
 /// 将图片转成节点 begin
-osg::Node* CResourceLod::CreateImageNode(const QImage& rQImage)
+osg::ref_ptr<osg::Node> CResourceLod::CreateImageNode(const QImage& rQImage)
 {
-    return(GetOrCreateNodeByImage(LoadImage(rQImage)));
+    auto image = LoadImage(rQImage);
+    return GetOrCreateNodeByImage(image.get());
 }
 
-osg::Node *CResourceLod::CreateImageNode(const RGBAData *rImageData)
+osg::ref_ptr<osg::Node> CResourceLod::CreateImageNode(const RGBAData *rImageData)
 {
-    return(GetOrCreateNodeByImage(LoadImage(rImageData)));
+    auto image = LoadImage(rImageData);
+    return GetOrCreateNodeByImage(image.get());
 }
 
 /// 根据
 std::string CResourceLod::FindQImageKey(const QImage &rQImage)
 {
-    return(QString("%1_QImage").arg(UniqueImage(rQImage)).toLatin1().data());
+    if(rQImage.isNull())
+    {
+        return std::string();
+    }
+    return QString("%1x%2_%3_QImage")
+        .arg(rQImage.width()).arg(rQImage.height()).arg(UniqueImage(rQImage))
+        .toStdString();
 }
 
-osg::Node *CResourceLod::CreateImageNode(const std::string &sImagePath,int nWidth,int nHeight,bool bIsRef)
+osg::ref_ptr<osg::Node> CResourceLod::CreateImageNode(const std::string &sImagePath,int nWidth,int nHeight,bool bIsRef)
 {
-    return(GetOrCreateNodeByImage(LoadImage(sImagePath,nWidth,nHeight,bIsRef)));
+    auto image = LoadImage(sImagePath,nWidth,nHeight,bIsRef);
+    return GetOrCreateNodeByImage(image.get());
 }
 /// 将图片转成节点 end
 
 /// 根据图片创建节点
-osg::Node* CResourceLod::GetOrCreateNodeByImage(osg::Image* pImage)
+osg::ref_ptr<osg::Node> CResourceLod::GetOrCreateNodeByImage(osg::Image* pImage)
 {
     if(nullptr == pImage)
     {
         return(nullptr);
     }
 
-    auto pFind = m_mapImageNode.find(pImage);
+    osg::ref_ptr<osg::Image> source = pImage;
+    std::lock_guard<std::recursive_mutex> lock(m_cacheMutex);
+    auto pFind = m_mapImageNode.find(source);
     if(m_mapImageNode.end()!= pFind)
     {
         return(pFind->second);
@@ -351,7 +379,7 @@ osg::Node* CResourceLod::GetOrCreateNodeByImage(osg::Image* pImage)
         auto pNormals = new osg::Vec3Array(osg::Array::BIND_OVERALL);
 
         auto pDrawArray = new osg::DrawArrays(GL_TRIANGLE_STRIP,0,4);
-        auto pGeometry = new osg::Geometry;
+        osg::ref_ptr<osg::Geometry> pGeometry = new osg::Geometry;
         pGeometry->setDataVariance(osg::Object::DYNAMIC);
 
         pVertexColor->at(0).set(1.f,1.f,1.f,1.f);
@@ -367,42 +395,21 @@ osg::Node* CResourceLod::GetOrCreateNodeByImage(osg::Image* pImage)
         pTexCoordArray->at(2).set(1,0);
         pTexCoordArray->at(3).set(1,1);
 
-        auto pTexture = LoadTexture(pImage);
+        auto pTexture = LoadTexture(source.get());
 
-        int nX(pImage->s()/2);
-        int nY(pImage->t()/2);
+        const float nX = static_cast<float>(pImage->s()) * 0.5f;
+        const float nY = static_cast<float>(pImage->t()) * 0.5f;
 
         pVertexArray->at(0).set(-nX,-nY,0);
         pVertexArray->at(1).set(-nX,nY,0);
         pVertexArray->at(2).set(nX,-nY,0);
         pVertexArray->at(3).set(nX,nY,0);
 
-        pGeometry->getOrCreateStateSet()->setTextureAttribute(0,pTexture);
-        m_mapImageNode[pImage] = pGeometry;
-        return(pGeometry);
+        pGeometry->getOrCreateStateSet()->setTextureAttribute(0,pTexture.get());
+        osg::ref_ptr<osg::Node> node = pGeometry.get();
+        m_mapImageNode[source] = node;
+        return node;
     }
-}
-
-/// 转换QImage成osgImage
-osg::Image *CResourceLod::TransformQImage(uint uHashKey,const QImage &rQImage)
-{
-    int nHeight = rQImage.height();
-#if QT_VERSION < QT_VERSION_CHECK(5, 10, 0)
-    auto size = rQImage.byteCount();
-#else
-    auto size = rQImage.sizeInBytes();
-#endif
-    unsigned char* pTempBuffer = new unsigned char[size]();
-    size = rQImage.bytesPerLine();
-    for(int i=nHeight-1,j=0; i>-1; --i,++j)
-    {
-        memcpy(pTempBuffer+size*i,rQImage.scanLine(j),size);
-    }
-
-    auto image = new osg::Image;
-    image->setImage(rQImage.width(), nHeight, 1, GL_RGBA,GL_RGBA, GL_UNSIGNED_BYTE,pTempBuffer,osg::Image::USE_NEW_DELETE);
-    m_mapQtImage[uHashKey] = image;
-    return(image);
 }
 
 /// 初始化状态信息
@@ -414,7 +421,6 @@ void CResourceLod::InitSateSet(osg::StateSet* pStateSete,const std::string& sFil
         pStateSete->getOrCreateUniform("flashDurTime",osg::Uniform::FLOAT)->set(.5f);
         pStateSete->getOrCreateUniform("flashIntervalTime",osg::Uniform::FLOAT)->set(1.f);
         pStateSete->getOrCreateUniform("flashColor",osg::Uniform::FLOAT_VEC4)->set(osg::Vec4(1.f,0.f,0.f,1.f));
-        pStateSete->getOrCreateUniform("openFlag",osg::Uniform::BOOL)->set(true);
     }
     else if(sFileName == "Atmosphere.glsl")
     {

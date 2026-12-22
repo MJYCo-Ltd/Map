@@ -69,10 +69,15 @@ void CSpaceBackGround::UpdateMatrix(const Math::CMatrix &matRotate)
 }
 
 /// 显隐状态更改
-void CSpaceBackGround::VisibleChanged()
+void CSpaceBackGround::FrameCall()
 {
+    ImplSceneNode<ISpaceBackGround>::FrameCall();
+    if(!m_frameVisibleChanged)
+    {
+        return;
+    }
     osg::Camera* pCamera = dynamic_cast<IOsgViewPoint*>(m_pSceneGraph->GetMainWindow()->GetMainViewPoint())->GetOsgView()->getCamera();
-    if(m_bVisible)
+    if(m_frameVisible)
     {
         pCamera->setClearMask(GL_DEPTH_BUFFER_BIT);
     }
@@ -80,8 +85,6 @@ void CSpaceBackGround::VisibleChanged()
     {
         pCamera->setClearMask(GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT);
     }
-
-    ImplSceneNode<ISpaceBackGround>::VisibleChanged();
 }
 
 static const char s_sSpaceBackGround[]="ISpaceBackGround";

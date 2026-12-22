@@ -15,64 +15,44 @@ public:
     CONSTRUCTOR(ImplSceneAttitudeGroup,ImplSceneGroup<T>)
 
 protected:
-    void FrameCall()
+    void CaptureFrameProperties() override
     {
-        if(m_bPosChanged)
+        ImplSceneGroup<T>::CaptureFrameProperties();
+        m_bFramePosChanged=std::exchange(m_bPosChanged,false);
+        m_bFrameAttitudeChanged=std::exchange(m_bAttitudeChanged,false);
+        m_bFrameAttitudeMatrixChanged=std::exchange(m_bAttitudeMatrixChanged,false);
+        m_bFramePivotChanged=std::exchange(m_bPivotChanged,false);
+        if(m_bFramePosChanged)
         {
-            m_pOsgAttitudeNode->setPosition(osg::Vec3d(T::m_stPos.dX,T::m_stPos.dY,T::m_stPos.dZ));
-            m_bPosChanged=false;
+            m_framePos=T::m_stPos;
+        }
+        if(m_bFrameAttitudeChanged || m_bFrameAttitudeMatrixChanged)
+        {
+            m_frameAttitude=T::m_matAttitude;
+        }
+        if(m_bFramePivotChanged)
+        {
+            m_framePivot=T::m_stPivot;
+        }
+    }
+
+    void UpdateNodeFrame() override
+    {
+        if(m_bFramePosChanged)
+        {
+            m_pOsgAttitudeNode->setPosition(osg::Vec3d(m_framePos.dX,m_framePos.dY,m_framePos.dZ));
         }
 
-        if(m_bAttitudeChanged)
+        if(m_bFrameAttitudeChanged || m_bFrameAttitudeMatrixChanged)
         {
-            Math::YPRROTATE type=Math::YPR;
-            switch (T::m_stAttitude.rotaOrder)
-            {
-            case SR_RPY:
-            case SR_XYZ:
-                type = Math::RPY;
-                break;
-            case SR_RYP:
-            case SR_XZY:
-                type = Math::RYP;
-                break;
-            case SR_PRY:
-            case SR_YXZ:
-                type = Math::PRY;
-                break;
-            case SR_PYR:
-            case SR_YZX:
-                type = Math::PYR;
-                break;
-            case SR_YRP:
-            case SR_ZXY:
-                type = Math::YRP;
-                break;
-            default:
-                break;
-            }
-            T::m_matAttitude = Math::CYPRAngle::CreateMatrix(T::m_stAttitude.dRoll*DD2R,
-                                                             T::m_stAttitude.dPitch*DD2R,
-                                                             T::m_stAttitude.dYaw*DD2R,
-                                                             type);
-
-            m_pOsgAttitudeNode->SetRotateMatrix(T::m_matAttitude);
-            m_bAttitudeChanged=false;
+            m_pOsgAttitudeNode->SetRotateMatrix(m_frameAttitude);
         }
 
-        if(m_bAttitudeMatrixChanged)
+        if(m_bFramePivotChanged)
         {
-            m_pOsgAttitudeNode->SetRotateMatrix(T::m_matAttitude);
-            m_bAttitudeMatrixChanged = false;
+            m_pOsgAttitudeNode->setPivotPoint(osg::Vec3(m_framePivot.dX,m_framePivot.dY,m_framePivot.dZ));
         }
 
-        if(m_bPivotChanged)
-        {
-            m_pOsgAttitudeNode->setPivotPoint(osg::Vec3(T::m_stPivot.dX,T::m_stPivot.dY,T::m_stPivot.dZ));
-            m_bPivotChanged=false;
-        }
-
-        ImplSceneGroup<T>::FrameCall();
     }
 
     /**
@@ -80,7 +60,7 @@ protected:
      */
     void InitNode()
     {
-        ImplSceneNode<T>::InitNode();
+        ImplCommonSceneNode<T>::InitNode();
         m_pOsgAttitudeNode = new CMyPositionAttitudeTransform;
         ImplSceneGroup<T>::SetGroupNode(m_pOsgAttitudeNode.get());
     }
@@ -95,6 +75,13 @@ protected:
     bool m_bAttitudeChanged{false};
     bool m_bAttitudeMatrixChanged{false};
     bool m_bPivotChanged{false};
+    bool m_bFramePosChanged{false};
+    bool m_bFrameAttitudeChanged{false};
+    bool m_bFrameAttitudeMatrixChanged{false};
+    bool m_bFramePivotChanged{false};
+    ScenePos m_framePos;
+    ScenePos m_framePivot;
+    Math::CMatrix m_frameAttitude;
     osg::observer_ptr<CMyPositionAttitudeTransform>   m_pOsgAttitudeNode; /// 本节点
 };
 

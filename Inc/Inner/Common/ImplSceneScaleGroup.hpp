@@ -16,12 +16,19 @@ public:
 protected:
     void InitNode()
     {
-        ImplSceneNode<T>::InitNode();
+        ImplCommonSceneNode<T>::InitNode();
+        {
+            std::lock_guard<std::mutex> lock(this->m_propertyMutex);
+            m_frameAutoScal=T::m_bAutoScal;
+            m_frameMinScal=T::m_dMinScal;
+            m_frameMaxScal=T::m_dMaxScal;
+            m_frameScal=T::m_dScalBit;
+        }
         m_pAutoScaleTransform = new osg::AutoTransform;
-        m_pAutoScaleTransform->setAutoScaleToScreen(T::m_bAutoScal);
-        m_pAutoScaleTransform->setMinimumScale(T::m_dMinScal);
-        m_pAutoScaleTransform->setMaximumScale(T::m_dMaxScal);
-        m_pAutoScaleTransform->setScale(T::m_dScalBit);
+        m_pAutoScaleTransform->setAutoScaleToScreen(m_frameAutoScal);
+        m_pAutoScaleTransform->setMinimumScale(m_frameMinScal);
+        m_pAutoScaleTransform->setMaximumScale(m_frameMaxScal);
+        m_pAutoScaleTransform->setScale(m_frameScal);
 
         ImplSceneGroup<T>::SetGroupNode(m_pAutoScaleTransform.get());
     }
@@ -34,41 +41,48 @@ protected:
     void MinScalChanged()SET_TRUE_NODE_UPDATE(m_bMinScalChanged)
     void MaxScalChanged()SET_TRUE_NODE_UPDATE(m_bMaxScalChanged)
 
-    void FrameCall()
+    void CaptureFrameProperties() override
     {
-        if(m_bScaleChanged)
+        ImplSceneGroup<T>::CaptureFrameProperties();
+        m_bFrameScaleChanged=std::exchange(m_bScaleChanged,false);
+        m_bFrameAutoScalChanged=std::exchange(m_bAutoScalChanged,false);
+        m_bFrameMinScalChanged=std::exchange(m_bMinScalChanged,false);
+        m_bFrameMaxScalChanged=std::exchange(m_bMaxScalChanged,false);
+        m_frameAutoScal=T::m_bAutoScal;
+        m_frameMinScal=T::m_dMinScal;
+        m_frameMaxScal=T::m_dMaxScal;
+        m_frameScal=T::m_dScalBit;
+    }
+
+    void UpdateNodeFrame() override
+    {
+        if(m_bFrameScaleChanged)
         {
-            if(!T::m_bAutoScal)
+            if(!m_frameAutoScal)
             {
-                m_pAutoScaleTransform->setScale(T::m_dScalBit);
+                m_pAutoScaleTransform->setScale(m_frameScal);
             }
-            m_bScaleChanged = false;
         }
 
-        if(m_bAutoScalChanged)
+        if(m_bFrameAutoScalChanged)
         {
-            if(!T::m_bAutoScal)
+            if(!m_frameAutoScal)
             {
-                m_pAutoScaleTransform->setScale(T::m_dScalBit);
+                m_pAutoScaleTransform->setScale(m_frameScal);
             }
-            m_pAutoScaleTransform->setAutoScaleToScreen(T::m_bAutoScal);
-
-            m_bAutoScalChanged=false;
+            m_pAutoScaleTransform->setAutoScaleToScreen(m_frameAutoScal);
         }
 
-        if(m_bMinScalChanged)
+        if(m_bFrameMinScalChanged)
         {
-            m_pAutoScaleTransform->setMinimumScale(T::m_dMinScal);
-            m_bMinScalChanged=false;
+            m_pAutoScaleTransform->setMinimumScale(m_frameMinScal);
         }
 
-        if(m_bMaxScalChanged)
+        if(m_bFrameMaxScalChanged)
         {
-            m_pAutoScaleTransform->setMaximumScale(T::m_dMaxScal);
-            m_bMaxScalChanged=false;
+            m_pAutoScaleTransform->setMaximumScale(m_frameMaxScal);
         }
 
-        ImplSceneGroup<T>::FrameCall();
     }
 
 protected:
@@ -77,6 +91,14 @@ protected:
     bool m_bAutoScalChanged{false};
     bool m_bMinScalChanged{false};
     bool m_bMaxScalChanged{false};
+    bool m_bFrameScaleChanged{false};
+    bool m_bFrameAutoScalChanged{false};
+    bool m_bFrameMinScalChanged{false};
+    bool m_bFrameMaxScalChanged{false};
+    bool m_frameAutoScal{false};
+    double m_frameScal{1.};
+    double m_frameMinScal{};
+    double m_frameMaxScal{DBL_MAX};
 };
 
 #endif // IMPL_SCENE_MODEL_H

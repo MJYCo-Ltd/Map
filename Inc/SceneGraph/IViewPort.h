@@ -1,6 +1,7 @@
 #ifndef INTERFACE_VIEW_PORT_HEARDER_H
 #define INTERFACE_VIEW_PORT_HEARDER_H
 #include <SceneGraph/ViewType.h>
+#include <mutex>
 class IViewHud;
 class ISceneNode;
 class IOsgViewPoint;
@@ -25,6 +26,7 @@ public:
 
     /**
      * @brief 捕获到的照片
+     * @attention 指针仅在回调期间有效；需要保留时深拷贝 RGBAData。
      */
     virtual void CaptureImage(const RGBAData*){}
 };
@@ -47,22 +49,46 @@ public:
     /**
      * @brief 是否开启立体
      */
-    void OpenStereo(bool bOpen)JUDGE_EQUAL_SET_TRUE(bOpen,m_bOpenStereo,m_bStereoChanged)
-    bool IsOpenStereo()const{return(m_bOpenStereo);}
+    void OpenStereo(bool bOpen)
+    {
+        std::lock_guard<std::mutex> lock(m_trackMutex);
+        if(m_requestedProperties.openStereo != bOpen)
+        {
+            m_requestedProperties.openStereo=bOpen;
+            m_requestedProperties.stereoChanged=true;
+        }
+    }
+    bool IsOpenStereo()const
+    {
+        std::lock_guard<std::mutex> lock(m_trackMutex);
+        return m_requestedProperties.openStereo;
+    }
 
     /**
      * @brief 设置立体模式
      * @param 立体模式
      */
-    void SetStereoMode(StereoType emStereo)JUDGE_EQUAL_SET_TRUE(emStereo,m_emStereo,m_bStereoChanged);
-    StereoType GetStereoMode()const{return(m_emStereo);}
+    void SetStereoMode(StereoType emStereo)
+    {
+        std::lock_guard<std::mutex> lock(m_trackMutex);
+        if(m_requestedProperties.stereo != emStereo)
+        {
+            m_requestedProperties.stereo=emStereo;
+            m_requestedProperties.stereoChanged=true;
+        }
+    }
+    StereoType GetStereoMode()const
+    {
+        std::lock_guard<std::mutex> lock(m_trackMutex);
+        return m_requestedProperties.stereo;
+    }
 
     /**
      * @brief 设置跟踪的节点
      * @param 具体的跟踪节点
      */
-    void SetTrackNode(ISceneNode* pNode)JUDGE_EQUAL_SET_TRUE(pNode,m_pTrackNode,m_bTraceNodeChanged)
-    ISceneNode* GetTrackNode()const{return(m_pTrackNode);}
+    virtual void SetTrackNode(ISceneNode* pNode)=0;
+    virtual ISceneNode* GetTrackNode()const=0;
 
     /**
      * @brief 获取视口的屏显控制类
@@ -76,7 +102,7 @@ public:
      * @param 到视点的时间[s]
      */
     virtual void SetViewPoint(const SceneViewPoint&,unsigned int)=0;
-    virtual const SceneViewPoint& GetViewPoint()=0;
+    virtual SceneViewPoint GetViewPoint()=0;
 
 	/**
 	 * @brief 设置追踪视点
@@ -86,20 +112,58 @@ public:
     /**
      * @brief 设置home视点
      */
-    void SetHomePoint(const SceneViewPoint& stHomtPoint)JUDGE_EQUAL_SET_TRUE(stHomtPoint,m_stHomePoint,m_bHomePointChanged);
-    const SceneViewPoint& GetHomePoint()const{return(m_stHomePoint);}
+    void SetHomePoint(const SceneViewPoint& stHomtPoint)
+    {
+        std::lock_guard<std::mutex> lock(m_trackMutex);
+        if(!m_requestedProperties.homePointExplicit ||
+           m_requestedProperties.homePoint != stHomtPoint)
+        {
+            m_requestedProperties.homePoint=stHomtPoint;
+            m_requestedProperties.homePointExplicit=true;
+            m_requestedProperties.homePointChanged=true;
+        }
+    }
+    SceneViewPoint GetHomePoint()const
+    {
+        std::lock_guard<std::mutex> lock(m_trackMutex);
+        return m_requestedProperties.homePoint;
+    }
 
     /**
      * @brief 设置视口大小
      */
-    void SetViewPort(const CameraViewPort& stViewPort)JUDGE_EQUAL_SET_TRUE(stViewPort,m_stViewPort,m_bUpdateViewPort)
-    const CameraViewPort& GetViewPort()const{return(m_stViewPort);}
+    void SetViewPort(const CameraViewPort& stViewPort)
+    {
+        std::lock_guard<std::mutex> lock(m_trackMutex);
+        if(m_requestedProperties.viewPort != stViewPort)
+        {
+            m_requestedProperties.viewPort=stViewPort;
+            m_requestedProperties.viewPortChanged=true;
+        }
+    }
+    CameraViewPort GetViewPort()const
+    {
+        std::lock_guard<std::mutex> lock(m_trackMutex);
+        return m_requestedProperties.viewPort;
+    }
 
     /**
      * @brief 设置投影类型
      */
-    void SetProjectType(ProjectType emType)JUDGE_EQUAL_SET_TRUE(emType,m_emProjectType,m_bUpdateProject)
-    ProjectType GetProjectType()const{return(m_emProjectType);}
+    void SetProjectType(ProjectType emType)
+    {
+        std::lock_guard<std::mutex> lock(m_trackMutex);
+        if(m_requestedProperties.projectType != emType)
+        {
+            m_requestedProperties.projectType=emType;
+            m_requestedProperties.projectChanged=true;
+        }
+    }
+    ProjectType GetProjectType()const
+    {
+        std::lock_guard<std::mutex> lock(m_trackMutex);
+        return m_requestedProperties.projectType;
+    }
 
     /**
      * @brief 回到home视点
@@ -134,7 +198,15 @@ public:
      * @brief 设置视口背景颜色
      * @param PortColor
      */
-    virtual void SetPortBackColor(const SceneColor& stPortColor)JUDGE_EQUAL_SET_TRUE(stPortColor,m_stBackColor,m_bBackColor);
+    virtual void SetPortBackColor(const SceneColor& stPortColor)
+    {
+        std::lock_guard<std::mutex> lock(m_trackMutex);
+        if(m_requestedProperties.backColor != stPortColor)
+        {
+            m_requestedProperties.backColor=stPortColor;
+            m_requestedProperties.backColorChanged=true;
+        }
+    }
 #ifdef NEED_VR
     /**
      * @brief 将视口的内容显示到VR上
@@ -152,19 +224,24 @@ public:
 protected:
     virtual ~IViewPort(){}
 protected:
-    StereoType     m_emStereo{ANAGLYPHIC};       /// 立体模式
-    bool           m_bOpenStereo{false};         /// 是否开启立体
-    bool           m_bStereoChanged{false};      /// 立体模式更改
-    bool           m_bHomePointChanged{false};   /// home视点更改
-    bool           m_bTraceNodeChanged{false};   /// 跟踪节点更改
-    bool           m_bUpdateProject{false};      /// 投影方式更改
-    bool           m_bUpdateViewPort{false};     /// 视口更改
-    bool           m_bBackColor{false};          /// 窗口背景颜色修改
-    ProjectType    m_emProjectType{Perspective}; /// 投影类型
-    ISceneNode*    m_pTrackNode{};
-    SceneViewPoint m_stHomePoint;
-    CameraViewPort m_stViewPort;
-    SceneColor     m_stBackColor;                /// 设置背景颜色
+    struct ViewPortProperties
+    {
+        StereoType stereo{ANAGLYPHIC};
+        bool openStereo{false};
+        bool stereoChanged{false};
+        SceneViewPoint homePoint;
+        bool homePointExplicit{false};
+        bool homePointChanged{false};
+        CameraViewPort viewPort;
+        bool viewPortChanged{false};
+        ProjectType projectType{Perspective};
+        bool projectChanged{false};
+        SceneColor backColor;
+        bool backColorChanged{false};
+    };
+    /// 属性和跟踪登记共用一把锁；持锁期间仅复制请求，不调用操作器。
+    mutable std::mutex m_trackMutex;
+    ViewPortProperties m_requestedProperties;
 };
 
 #endif

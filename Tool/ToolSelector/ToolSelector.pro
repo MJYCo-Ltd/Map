@@ -6,6 +6,8 @@ SDK_CONFIG *= SceneCore OSG
 include($$PWD/../../SoftSDK.pri)
 
 HEADERS += \
+    ../../Inc/Inner/PluginLoader.h \
+    ../IToolBase.h \
     ToolSelector.h
 
 SOURCES += \

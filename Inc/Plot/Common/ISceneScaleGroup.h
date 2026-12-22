@@ -19,29 +19,29 @@ public:
     /**
      * @brief 设置缩放系数
      */
-    void SetScal(double dScalBit)JUDGE_POSITIVE_DOUBLE_CALL_FUNCTION(dScalBit,m_dScalBit,ScalChanged)
-    double Scal()const{return(m_dScalBit);}
+    void SetScal(double dScalBit){std::lock_guard<std::mutex> lock(m_propertyMutex);JUDGE_POSITIVE_DOUBLE_CALL_FUNCTION(dScalBit,m_dScalBit,ScalChanged)}
+    double Scal()const{std::lock_guard<std::mutex> lock(m_propertyMutex);return(m_dScalBit);}
 
     /**
      * @brief 是否开启自动缩放
      * @param bAutoScal
      */
-    void SetAutoScal(bool bAutoScal)JUDGE_EQUAL_CALL_FUNCTION(bAutoScal,m_bAutoScal,AutoScalChanged)
-    bool AutoScal(){return(m_bAutoScal);}
+    void SetAutoScal(bool bAutoScal){std::lock_guard<std::mutex> lock(m_propertyMutex);JUDGE_EQUAL_CALL_FUNCTION(bAutoScal,m_bAutoScal,AutoScalChanged)}
+    bool AutoScal(){std::lock_guard<std::mutex> lock(m_propertyMutex);return(m_bAutoScal);}
 
     /**
      * @brief 设置最小缩放倍数
      * @param dMinScal
      */
-    void SetMinScal(double dMinScal)JUDGE_POSITIVE_DOUBLE_CALL_FUNCTION(dMinScal,m_dMinScal,MinScalChanged)
-    double MinScal(){return(m_dMinScal);}
+    void SetMinScal(double dMinScal){std::lock_guard<std::mutex> lock(m_propertyMutex);JUDGE_POSITIVE_DOUBLE_CALL_FUNCTION(dMinScal,m_dMinScal,MinScalChanged)}
+    double MinScal(){std::lock_guard<std::mutex> lock(m_propertyMutex);return(m_dMinScal);}
 
     /**
      * @brief 设置最大缩放倍数
      * @param dMaxScal
      */
-    void SetMaxScal(double dMaxScal)JUDGE_POSITIVE_DOUBLE_CALL_FUNCTION(dMaxScal,m_dMaxScal,MaxScalChanged)
-    double MaxScal(){return(m_dMaxScal);}
+    void SetMaxScal(double dMaxScal){std::lock_guard<std::mutex> lock(m_propertyMutex);JUDGE_POSITIVE_DOUBLE_CALL_FUNCTION(dMaxScal,m_dMaxScal,MaxScalChanged)}
+    double MaxScal(){std::lock_guard<std::mutex> lock(m_propertyMutex);return(m_dMaxScal);}
 protected:
     virtual ~ISceneScaleGroup(){}
     virtual void ScalChanged()=0;

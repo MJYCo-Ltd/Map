@@ -90,7 +90,7 @@ protected:
     IMapLocation* m_pLocation{};
     ISceneScreenGroup* m_pSceneScreenGroup{};
     ISceneAttitudeGroup* m_pAttitudeGroup = nullptr;
-    ISceneScaleGroup*   m_pScaleGroup;
+    ISceneScaleGroup*   m_pScaleGroup{};
     ILabel*       m_pLabel= nullptr;
     IImage*       m_pImage{};
 };

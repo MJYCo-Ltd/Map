@@ -1,25 +1,18 @@
 #ifndef CHUDLAYOUT_H
 #define CHUDLAYOUT_H
 #include <list>
+#include <map>
 #include <Plot/Hud/IHudLayout.h>
 #include <Inner/ImplHudNode.hpp>
+#include <Inner/ThreadSafety/ObserverList.h>
 
 class CHudLayout:public ImplHudNode<IHudLayout>
 {
     friend class CVBox;
 public:
     CONSTRUCTOR(CHudLayout,ImplHudNode<IHudLayout>)
-    ~CHudLayout()
-    {
-        if(m_pScenePos)
-        {
-            delete m_pScenePos;
-        }
-        if(m_pMoveScenePos)
-        {
-            delete m_pMoveScenePos;
-        }
-    }
+    ~CHudLayout() override;
+    void PrepareForRemoval() override;
     /**
      * @brief 管理节点
      */
@@ -49,6 +42,7 @@ public:
     virtual std::list<IHudNode*> GetAllChildrenNode();
 
 protected:
+    bool IsChildAlive(IOsgSceneNode* pNode) const;
     void InitNode();
     void FrameCall();
     void LayoutTypeChanged()SET_TRUE_NODE_UPDATE(m_bLayoutChanged)
@@ -62,7 +56,8 @@ protected:
     osg::observer_ptr<osgEarth::Controls::Container> m_pLayout;
     osg::Node* m_line = nullptr;
     std::list<IOsgSceneNode*> m_pAllChild;
-    std::list<const IHudLayoutMouseObserver*> m_pAllObserver;
+    std::map<IOsgSceneNode*,std::weak_ptr<void>> m_childLifetimes;
+    ObserverList<const IHudLayoutMouseObserver> m_pAllObserver;
     ScenePos *m_pScenePos = nullptr;
     ScenePos *m_pMoveScenePos = nullptr;
 };

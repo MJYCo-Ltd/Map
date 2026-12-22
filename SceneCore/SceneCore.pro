@@ -5,7 +5,7 @@
 #-------------------------------------------------
 
 QT       -= gui
-QT += widgets quick
+QT += widgets quick core5compat
 
 TARGET = SceneCore
 TEMPLATE = lib
@@ -35,6 +35,7 @@ SOURCES += \
     Window/Widget/QtOsgWindow.cpp
 
 HEADERS += \
+    ../Inc/Inner/PluginLoader.h \
     ../Inc/Qml/QtOsgItem.h \
     MyNotify.h \
     SceneCore.h \

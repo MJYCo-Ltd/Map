@@ -14,14 +14,21 @@ public:
     /**
      * @brief 设置点的大小
      */
-    void SetPointSize(float fPointSize)JUDGE_POSITIVE_FLOAT_CALL_FUNCTION(fPointSize,m_fPointSize,PointSizeChanged)
-    float PointSize()const{return(m_fPointSize);}
+    void SetPointSize(float fPointSize)
+    {
+        if(fPointSize > 0.f)
+            SetShapeProperty(fPointSize,m_drawProperties.m_fPointSize,[this]{PointSizeChanged();});
+    }
+    float PointSize()const{return ReadShapeProperty(m_drawProperties.m_fPointSize);}
 
     /**
      * @brief 设置点显示的图片
      */
-    void SetImage(const std::string& sImagePath)JUDGE_EQUAL_CALL_FUNCTION(sImagePath,m_sImagePath,ImagePathChanged)
-    const std::string& Image()const{return(m_sImagePath);}
+    void SetImage(const std::string& sImagePath)
+    {
+        SetShapeProperty(sImagePath,m_drawProperties.m_sImagePath,[this]{ImagePathChanged();});
+    }
+    std::string Image()const{return ReadShapeProperty(m_drawProperties.m_sImagePath);}
 protected:
     virtual ~IPoint(){}
 
@@ -30,8 +37,12 @@ protected:
     virtual void ImagePathChanged()=0;
 
 protected:
-    float       m_fPointSize{1.f};
-    std::string m_sImagePath;
+    struct DrawProperties
+    {
+        float       m_fPointSize{1.f};
+        std::string m_sImagePath;
+    };
+    DrawProperties m_drawProperties;
 };
 
 #endif//INTERFACE_POINT_HEARDER_H

@@ -7,16 +7,15 @@ void CScenePoint::UpdateShape()
     ImplSceneGeometry<IPoint>::UpdateShape();
 
     /// 点大小更改
-    if(m_bPointSizeChanged)
+    if(m_framePointChanges.size)
     {
-        m_pGeometry->getOrCreateStateSet()->getOrCreateUniform("pointSize",osg::Uniform::FLOAT)->set(m_fPointSize);
-        m_bPointSizeChanged = false;
+        m_pGeometry->getOrCreateStateSet()->getOrCreateUniform("pointSize",osg::Uniform::FLOAT)->set(m_frameProperties.m_fPointSize);
     }
 
     /// 图片路径修改
-    if(m_bImageChanged)
+    if(m_framePointChanges.image)
     {
-        auto pPointTexture = m_pSceneGraph->ResouceLoader()->LoadTexture(m_sImagePath);
+        auto pPointTexture = m_pSceneGraph->ResouceLoader()->LoadTexture(m_frameProperties.m_sImagePath);
         if(nullptr != pPointTexture)
         {
             m_pGeometry->getOrCreateStateSet()->setTextureAttribute(0, pPointTexture);
@@ -25,7 +24,6 @@ void CScenePoint::UpdateShape()
         {
             m_pGeometry->getOrCreateStateSet()->removeTextureAttribute(0, pPointTexture);
         }
-        m_bImageChanged= false;
     }
 }
 

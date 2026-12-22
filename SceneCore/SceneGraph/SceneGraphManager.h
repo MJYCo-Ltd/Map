@@ -1,10 +1,12 @@
 #ifndef CSCENEGRAPHMANAGER_H
 #define CSCENEGRAPHMANAGER_H
 #include <list>
+#include <mutex>
+#include <QObject>
 #include "SceneGraph/ISceneGraphManager.h"
 
 class QtSceneGraph;
-class CSceneGraphManager:public ISceneGraphManager
+class CSceneGraphManager:public QObject, public ISceneGraphManager
 {
 public:
     CSceneGraphManager();
@@ -36,6 +38,8 @@ public:
      */
     bool DeleteSceneGraph(ISceneGraph*& rForDelete);
 private:
+    std::mutex m_mutex;
+    bool m_bClosing{false};
     std::list<QtSceneGraph*> m_vSceneGraph; /// 保存所有创建的地图
 };
 

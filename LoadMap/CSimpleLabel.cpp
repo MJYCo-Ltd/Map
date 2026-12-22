@@ -9,16 +9,20 @@
 #include <Plot/Map/IMapLocation.h>
 #include <Plot/Common/ISceneCameraGroup.h>
 #include <Plot/Common/ISceneScreenGroup.h>
+#include <Plot/NodeCreate.h>
 CSimpleLabel::CSimpleLabel(ISceneGraph* p)
 {
-    m_pSceneGraph = p;
-    m_pLabel =dynamic_cast<ILabel*>(m_pSceneGraph->GetPlot()->CreateSceneNode("ILabel"));
-    m_pLine  = dynamic_cast<ILine*>(m_pSceneGraph->GetPlot()->CreateSceneNode("ILine"));
-    m_pRoot  = dynamic_cast<IMapLocation*>(m_pSceneGraph->GetPlot()->CreateSceneNode("IMapLocation"));
+    auto pPlot = p != nullptr ? p->GetPlot() : nullptr;
+    auto pLabel = PlotCreate::Node<ILabel>(pPlot,"ILabel");
+    auto pLine = PlotCreate::Node<ILine>(pPlot,"ILine");
+    auto pRoot = PlotCreate::Node<IMapLocation>(pPlot,"IMapLocation");
     //ISceneScreenGroup* pCameraGroup   =   m_pSceneGraph->GetPlot()->CreateSceneGroup(SCREEN_GROUP)->AsSceneScreenGroup();
     //pCameraGroup->SetAvoid(false);
-     m_pSceneGroup=  m_pSceneGraph->GetPlot()->CreateSceneGroup(STANDARD_GROUP);
-     ISceneCameraGroup* pCameraGroup   =   m_pSceneGraph->GetPlot()->CreateSceneGroup(CAMERA_GROUP)->AsSceneCameraGroup();
+     auto pSceneGroup = PlotCreate::Group<ISceneGroup>(pPlot,STANDARD_GROUP);
+     auto pCameraGroup = PlotCreate::Group<ISceneCameraGroup>(pPlot,CAMERA_GROUP);
+     if(pLabel == nullptr || pLine == nullptr || pRoot == nullptr ||
+        pSceneGroup == nullptr || pCameraGroup == nullptr)
+         return;
      //pCameraGroup->SetRenderIndex(100);
 
 //    ScenePixelOffset offset;
@@ -26,13 +30,18 @@ CSimpleLabel::CSimpleLabel(ISceneGraph* p)
 //    offset.sWidth = 10;
 //    m_pLabel->SetPixelOffset(offset);
 
-    m_pLine->SetLineWidth(2);
-    pCameraGroup->AddSceneNode(m_pLabel);
-    m_pSceneGroup->AddSceneNode(m_pLine);
+    pLine->SetLineWidth(2);
+    if(!pCameraGroup->AddSceneNode(pLabel) ||
+       !pSceneGroup->AddSceneNode(pLine) ||
+       !pSceneGroup->AddSceneNode(pCameraGroup))
+        return;
 
-    m_pSceneGroup->AddSceneNode(pCameraGroup);
-
-    m_pRoot->SetSceneNode(m_pSceneGroup);
+    pRoot->SetSceneNode(pSceneGroup);
+    m_pSceneGraph = p;
+    m_pLabel = pLabel;
+    m_pLine = pLine;
+    m_pRoot = pRoot;
+    m_pSceneGroup = pSceneGroup;
     m_pTarget = nullptr;
     m_bLabelChange = true;
     m_bSimpleLabelShow = true;
@@ -49,11 +58,15 @@ CSimpleLabel::CSimpleLabel(ISceneGraph* p)
 }
 CSimpleLabel::~CSimpleLabel()
 {
-
+    if(m_pSubscribedWindow != nullptr && m_pSceneGraph != nullptr &&
+       m_pSceneGraph->ContainWindow(m_pSubscribedWindow))
+        m_pSubscribedWindow->UnSubMessage(this);
 }
 
 void CSimpleLabel::MouseMove(MouseButtonMask, int x, int y)
 {
+    if(m_pRoot == nullptr || !m_bSelect)
+        return;
     ScenePos mapPos;
 //    m_pSceneGraph->GetMap()->ConvertCoord(x,y,mapPos,0);
     ScenePos pos;
@@ -80,14 +93,14 @@ IMapLocation* CSimpleLabel::getNode()
 }
 void CSimpleLabel::setSimpleLabel(const char* pLabel)
 {
-    simpleLabel = std::string(pLabel);
+    simpleLabel = pLabel != nullptr ? pLabel : "";
     m_CurLabel = simpleLabel;
 
     m_bLabelChange = true;
 }
 void CSimpleLabel::setComplexLabel(const char* pLabel)
 {
-    fullLabel = std::string(pLabel);
+    fullLabel = pLabel != nullptr ? pLabel : "";
 
     m_CurLabel = fullLabel;
 
@@ -95,7 +108,13 @@ void CSimpleLabel::setComplexLabel(const char* pLabel)
 }
 void CSimpleLabel::SetTarget(IPlotBase* pTarget)
 {
-    pTarget =pTarget;
+    if(m_pRoot == nullptr)
+        return;
+    if(pTarget == nullptr)
+    {
+        m_pTarget = nullptr;
+        return;
+    }
     //
     ScenePos geoPos;
 //    pTarget->GetPosition(&geoPos.fLon,&geoPos.fLat,&geoPos.fHeight);
@@ -135,6 +154,8 @@ void CSimpleLabel::SetTarget(IPlotBase* pTarget)
 }
 void CSimpleLabel::setColor(long uColor)
 {
+    if(m_pRoot == nullptr)
+        return;
     if(m_LabelColor!= uColor)
     {
         m_LabelColor= uColor;
@@ -149,22 +170,32 @@ void CSimpleLabel::setColor(long uColor)
 
 bool CSimpleLabel::JudgeID(int unSelected,unsigned int type)
 {
+    if(m_pRoot == nullptr || m_pSceneGraph == nullptr)
+        return false;
+    if(m_bSelect && type == 1)
+    {
+        if(m_pSubscribedWindow != nullptr && m_pSceneGraph->ContainWindow(m_pSubscribedWindow))
+            m_pSubscribedWindow->UnSubMessage(this);
+        m_pSubscribedWindow = nullptr;
+        m_bSelect = false;
+        return true;
+    }
+    auto pWindow = m_pSceneGraph->GetMainWindow();
+    if(pWindow == nullptr)
+        return false;
 //    int nnID= m_pSceneGroup->PickID() ;
     if(type == 1 && !m_bSelect &&  m_pSceneGroup->PickID() == unSelected)
     {
         m_bSelect = true;
-        m_pSceneGraph->GetMainWindow()->SubMessage(this);
-        return true;
-    }
-    if(type == 1 && m_bSelect)
-    {
-        m_bSelect = false;
-        m_pSceneGraph->GetMainWindow()->UnSubMessage(this);
+        pWindow->SubMessage(this);
+        m_pSubscribedWindow = pWindow;
         return true;
     }
     else if(type == 2 &&  m_pSceneGroup->PickID() == unSelected)
     {
-        m_pSceneGraph->GetMainWindow()->UnSubMessage(this);
+        if(m_pSubscribedWindow != nullptr && m_pSceneGraph->ContainWindow(m_pSubscribedWindow))
+            m_pSubscribedWindow->UnSubMessage(this);
+        m_pSubscribedWindow = nullptr;
         m_bSelect = false;
         if(m_bSimpleLabelShow)
             m_CurLabel = fullLabel;
@@ -179,7 +210,7 @@ bool CSimpleLabel::JudgeID(int unSelected,unsigned int type)
 }
 void CSimpleLabel::update()
 {
-    if(m_pTarget == nullptr || m_bSelect)
+    if(m_pRoot == nullptr || m_pTarget == nullptr || m_bSelect)
         return;
 
     if(m_bLabelChange)

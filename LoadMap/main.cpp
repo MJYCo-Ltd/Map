@@ -11,6 +11,7 @@
 #include <ISceneCore.h>
 #include <SceneGraph/IWindow.h>
 #include <Plot/Map/SpaceEnv/ISpaceEnv.h>
+#include <Plot/Map/SpaceEnv/ISpaceBackGround.h>
 #include <Plot/Map/IMap.h>
 #include <VersionMathCommon.h>
 #include <Math/VecMat.h>
@@ -69,7 +70,14 @@ int main(int argc, char *argv[])
 
 
     auto pScene = GetSceneCore()->GetSceneGraphManager()->CreateSceneGraph(ISceneGraph::SCENEGRAPH_3D);
-    //pScene->GetMap()->GetSpaceEnv()->SetMilkywayVisible(false);
+    if(!pScene)
+    {
+        qCritical() << "场景初始化失败";
+        CloseSceneCore();
+        return -1;
+    }
+    // pScene->GetMap()->SetShowAtmosphere(false);
+    // pScene->GetMap()->GetSpaceEnv()->SetVisible(false);
 //    for(auto one:pScene->GetMap()->GetMapLayers())
 //    {
 //        qDebug()<<*one.c_str();
@@ -92,5 +100,8 @@ int main(int argc, char *argv[])
     pScene->Run();
 
 
-    return a.exec();
+    const int result = a.exec();
+    w.SetSecenGraph(nullptr);
+    CloseSceneCore();
+    return result;
 }

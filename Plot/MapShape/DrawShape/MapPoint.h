@@ -10,9 +10,9 @@ public:
     CONSTRUCTOR(CMapPoint,ImplMapSceneGeometry<IMapPoint>)
 
     /**
-     * @brief 初始化节点
+     * @brief 预检绘制依赖
      */
-    void InitNode() override;
+    bool PrepareDependencies();
 };
 
 #endif // H_HEADER_MAP_POINT_H

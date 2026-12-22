@@ -54,6 +54,7 @@ void CRadarSensor::DealBuffer(const char *pBuffer)
 {
     Flank vFlank;
     FlankPoint ptFlank;
+    double maxDistance{};
 
     double dAngle,dDist;
     /// 获取一个侧边上的数据
@@ -64,9 +65,9 @@ void CRadarSensor::DealBuffer(const char *pBuffer)
         ptFlank.dX = dDist * cos(dAngle);
         ptFlank.dZ = dDist * sin(dAngle);
 
-        if(dDist > m_dMaxDis)
+        if(dDist > maxDistance)
         {
-            m_dMaxDis = dDist;
+            maxDistance = dDist;
         }
 
         /// 将数据放到边上
@@ -77,6 +78,14 @@ void CRadarSensor::DealBuffer(const char *pBuffer)
             break;
         }
         ++pBuffer;
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_propertyMutex);
+        if(maxDistance > m_dMaxDis)
+        {
+            m_dMaxDis = maxDistance;
+            ShapeChanged();
+        }
     }
 }
 
@@ -123,7 +132,7 @@ void CRadarSensor::CreateGeomery(double dRad, const Flank &vFlank)
             m_pVertexArray->at(nIndex + nInnerIndex * nCount + 1) = ptTemp;
 
 
-            fRed = std::max(0.5,ptTemp.length()/m_dMaxDis);
+            fRed = std::max(0.5,ptTemp.length()/m_frameMaxDis);
             m_pColorArray->push_back(osg::Vec4(fRed,fRed,fRed,0.5));
 
             /// 构建顶点数组

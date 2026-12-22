@@ -18,58 +18,52 @@ void CSceneLine::CreateShape()
 
 void CSceneLine::UpdateShape()
 {
-    if(m_bCountChanged)
+    if(m_frameCountChanged || m_frameLineChanges.width)
     {
-        if(m_listAllPos.Size() > 1)
+        ImplSceneGeometry<ILine>::UpdateShape();
+
+        /// 更新上一个顶点和下一个顶点的值
+        int nSize = m_pVertexArray->size();
+        if(nSize > 1 && m_frameProperties.m_nLineWidth > 1)
         {
-            ImplSceneGeometry<ILine>::UpdateShape();
+            m_pPreviousPoints->resize(nSize);
+            m_pNextPoints->resize(nSize);
 
-            /// 更新上一个顶点和下一个顶点的值
-            int nSize = m_pVertexArray->size();
-            if(nSize > 1 && m_nLineWidth > 1)
+            for(int i=0;i<nSize;++i)
             {
-                m_pPreviousPoints->resize(nSize);
-                m_pNextPoints->resize(nSize);
-
-                for(int i=0;i<nSize;++i)
+                if(0 == i)
                 {
-                    if(0 == i)
-                    {
-                        m_pPreviousPoints->at(0).set(m_pVertexArray->at(0));
-                        m_pNextPoints->at(0).set(m_pVertexArray->at(0));
-                    }
-                    else if((nSize-1)==i)
-                    {
-                        m_pPreviousPoints->at(i).set(m_pVertexArray->at(i-1));
-                        m_pNextPoints->at(i-1).set(m_pVertexArray->at(i));
-                        m_pNextPoints->at(i).set(m_pVertexArray->at(i));
-                    }
-                    else
-                    {
-                        m_pPreviousPoints->at(i).set(m_pVertexArray->at(i-1));
-                        m_pNextPoints->at(i-1).set(m_pVertexArray->at(i));
-                    }
+                    m_pPreviousPoints->at(0).set(m_pVertexArray->at(0));
+                    m_pNextPoints->at(0).set(m_pVertexArray->at(0));
                 }
-
-                m_pPreviousPoints->dirty();
-                m_pNextPoints->dirty();
+                else if((nSize-1)==i)
+                {
+                    m_pPreviousPoints->at(i).set(m_pVertexArray->at(i-1));
+                    m_pNextPoints->at(i-1).set(m_pVertexArray->at(i));
+                    m_pNextPoints->at(i).set(m_pVertexArray->at(i));
+                }
+                else
+                {
+                    m_pPreviousPoints->at(i).set(m_pVertexArray->at(i-1));
+                    m_pNextPoints->at(i-1).set(m_pVertexArray->at(i));
+                }
             }
-        }
 
-        m_bCountChanged=false;
+            m_pPreviousPoints->dirty();
+            m_pNextPoints->dirty();
+        }
     }
 
     /// 如果宽度修改
-    if(m_bWidthChanged)
+    if(m_frameLineChanges.width)
     {
-        m_pGeometry->getOrCreateStateSet()->getOrCreateUniform("LineWidth",osg::Uniform::FLOAT)->set(static_cast<float>(m_nLineWidth));
-        m_bWidthChanged=false;
+        m_pGeometry->getOrCreateStateSet()->getOrCreateUniform("LineWidth",osg::Uniform::FLOAT)->set(static_cast<float>(m_frameProperties.m_nLineWidth));
     }
 
     /// 是否开启发光
-    if(m_bGlowChanged)
+    if(m_frameLineChanges.glow)
     {
-        if(m_bOpenGlow)
+        if(m_frameProperties.m_bOpenGlow)
         {
              
             m_pGeometry->getOrCreateStateSet()->setDefine("LINE_GLOW");
@@ -78,13 +72,12 @@ void CSceneLine::UpdateShape()
         {
             m_pGeometry->getOrCreateStateSet()->removeDefine("LINE_GLOW");
         }
-        m_bGlowChanged=false;
     }
 
     /// 如果线性修改
-    if(m_bLineTypeChanged)
+    if(m_frameLineChanges.type)
     {
-        switch(m_emLineType)
+        switch(m_frameProperties.m_emLineType)
         {
         case SOLID_LINE:
             m_pGeometry->getOrCreateStateSet()->getOrCreateUniform("LineStipplePattern",osg::Uniform::INT)->set(0xFFFF);

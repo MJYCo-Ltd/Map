@@ -7,6 +7,7 @@ include($$PWD/../../SoftSDK.pri)
 
 HEADERS += \
     IntersectionPick.h \
+    PickDispatch.h \
     PickTool.h \
     PointPick.h
 

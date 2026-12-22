@@ -11,12 +11,26 @@ protected:
     /**
      * @brief 点大小更改
      */
-    void PointSizeChanged() override SET_TRUE_SHAPE_UPDATE(m_bPointSizeChanged)
+    void PointSizeChanged() override
+    {
+        m_pendingPointChanges.size = true;
+        ShapeChanged();
+    }
 
     /**
      * @brief 图片路径更改
      */
-    void ImagePathChanged() override SET_TRUE_SHAPE_UPDATE(m_bImageChanged)
+    void ImagePathChanged() override
+    {
+        m_pendingPointChanges.image = true;
+        ShapeChanged();
+    }
+
+    void CaptureFrameProperties() override
+    {
+        ImplSceneGeometry<IPoint>::CaptureFrameProperties();
+        m_framePointChanges = std::exchange(m_pendingPointChanges,PointChanges{});
+    }
 
     /**
      * @brief 更新形状
@@ -28,8 +42,13 @@ protected:
      */
     void CreateShape() override;
 protected:
-    bool     m_bPointSizeChanged{false};
-    bool     m_bImageChanged{false};
+    struct PointChanges
+    {
+        bool size{false};
+        bool image{false};
+    };
+    PointChanges m_pendingPointChanges;
+    PointChanges m_framePointChanges;
 };
 
 #endif // CSCENEPOINT_H

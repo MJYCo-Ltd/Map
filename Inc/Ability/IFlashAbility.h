@@ -21,21 +21,70 @@ public:
      * @brief 设置闪烁颜色
      * @param rColor
      */
-    void SetFlashColor(const SceneColor& rColor)JUDGE_EQUAL_CALL_FUNCTION(rColor,m_stFlahColor,FlashColorChanged)
-    const SceneColor& GetFlashColor()const{return(m_stFlahColor);}
+    void SetFlashColor(const SceneColor& rColor)
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_abilityMutex);
+            if(rColor == m_stFlahColor)
+            {
+                return;
+            }
+            m_stFlahColor = rColor;
+        }
+        FlashColorChanged();
+    }
+    SceneColor GetFlashColor()const
+    {
+        std::lock_guard<std::mutex> lock(m_abilityMutex);
+        return m_stFlahColor;
+    }
 
     /**
      * @brief 设置闪烁频率
      * @param nHZ > 60 将不再增加 nHZ <=0 将保持FlashColor不变即实现变色功能
      */
-    void SetFlashFreq(int nHZ)JUDGE_EQUAL_CALL_FUNCTION(nHZ,m_nFlashHZ,FlashStatusChanged)
-    int  GetFlashFreq(){return(m_nFlashHZ);}
+    void SetFlashFreq(int nHZ)
+    {
+        if(nHZ > 60)
+        {
+            nHZ = 60;
+        }
+        {
+            std::lock_guard<std::mutex> lock(m_abilityMutex);
+            if(nHZ == m_nFlashHZ)
+            {
+                return;
+            }
+            m_nFlashHZ = nHZ;
+        }
+        FlashStatusChanged();
+    }
+    int GetFlashFreq()
+    {
+        std::lock_guard<std::mutex> lock(m_abilityMutex);
+        return m_nFlashHZ;
+    }
 
     /**
      * @brief 是否开始闪烁
      */
-    void SetFlash(bool bFlash)JUDGE_EQUAL_CALL_FUNCTION(bFlash,m_bFlash,FlashFlashChanged)
-    bool IsFlash(){return(m_bFlash);}
+    void SetFlash(bool bFlash)
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_abilityMutex);
+            if(bFlash == m_bFlash)
+            {
+                return;
+            }
+            m_bFlash = bFlash;
+        }
+        FlashFlashChanged();
+    }
+    bool IsFlash()
+    {
+        std::lock_guard<std::mutex> lock(m_abilityMutex);
+        return m_bFlash;
+    }
 protected:
     virtual ~IFlashAbility(){}
 
@@ -44,7 +93,7 @@ protected:
     virtual void FlashFlashChanged()=0;
 protected:
     bool         m_bFlash{true};
-    SceneColor   m_stFlahColor;
+    SceneColor   m_stFlahColor{1.f,0.f,0.f,1.f};
     int          m_nFlashHZ{1};
 };
 

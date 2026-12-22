@@ -15,21 +15,31 @@ public:
     /**
      * @brief 是否显示边界线
      */
-    void ShowOutLine(bool bShowOutLine)JUDGE_EQUAL_CALL_FUNCTION(bShowOutLine,m_bShowOutLine,DrawChanged);
+    void ShowOutLine(bool bShowOutLine)
+    {
+        SetShapeProperty(bShowOutLine,m_drawProperties.m_bShowOutLine,[this]{DrawChanged();});
+    }
     bool IsShowOutLine();
 
     /**
      * @brief 是否填充
      */
-    void Fill(bool bFille)JUDGE_EQUAL_CALL_FUNCTION(bFille,m_bFill,DrawChanged)
-    bool IsFill(){return(m_bFill);}
+    void Fill(bool bFille)
+    {
+        SetShapeProperty(bFille,m_drawProperties.m_bFill,[this]{DrawChanged();});
+    }
+    bool IsFill(){return ReadShapeProperty(m_drawProperties.m_bFill);}
 protected:
     virtual ~IPolygon(){}
 
     virtual void DrawChanged()=0;
 protected:
-    bool m_bShowOutLine{false};
-    bool m_bFill{true};
+    struct DrawProperties
+    {
+        bool m_bShowOutLine{false};
+        bool m_bFill{true};
+    };
+    DrawProperties m_drawProperties;
 };
 
 #endif//INTERFACE_POLYGON_HEARDER_H

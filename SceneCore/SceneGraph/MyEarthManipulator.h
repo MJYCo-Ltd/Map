@@ -24,6 +24,9 @@ public:
     void ChangeMap(MapType emType);
 
     bool handle(const osgGA::GUIEventAdapter& ea, osgGA::GUIActionAdapter& aa);
+#if OSGEARTH_VERSION_GREATER_OR_EQUAL(3,0,0)
+    void handleTileUpdate(const osgEarth::TileKey& key, osg::Node* tile, osgEarth::TerrainCallbackContext& context) override;
+#endif
     void pan(double dx, double dy);
     void rotate(double dx, double dy);
     void zoom(double dx, double dy, osg::View *view);

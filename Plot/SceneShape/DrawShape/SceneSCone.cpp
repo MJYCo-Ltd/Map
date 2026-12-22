@@ -14,8 +14,8 @@ void CSceneSCone::CreateShape()
 /// 更新形状
 void CSceneSCone::UpdateShape()
 {
-    double dH = tan(m_dHAngle*DD2R);
-    double dV = tan(m_dVAngle*DD2R);
+    double dH = tan(m_frameProperties.m_dHAngle*DD2R);
+    double dV = tan(m_frameProperties.m_dVAngle*DD2R);
 
     m_pVertexArray->at(1).set(-dH ,-dV,1.f);
     m_pVertexArray->at(2).set(dH ,-dV,1.f);

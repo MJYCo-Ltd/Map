@@ -1,5 +1,5 @@
-#ifndef SAFETY_LIST_HEADER_H
-#define SAFETY_LIST_HEADER_H
+#ifndef SAFETY_UNIQUE_LIST_HEADER_H
+#define SAFETY_UNIQUE_LIST_HEADER_H
 
 #include <list>
 #include <vector>
@@ -42,6 +42,21 @@ public:
     }
 
     /**
+     * @brief 一次锁内取走数据和去重索引，后续投递留给下一批
+     */
+    void TakeAll(std::list<T>& rAll)
+    {
+        std::list<T> taken;
+        std::unordered_set<T> unique;
+        {
+            OpenThreads::ScopedLock<OpenThreads::Mutex> lock(m_listMutex);
+            taken.swap(m_listData);
+            unique.swap(m_setUnique);
+        }
+        rAll.swap(taken);
+    }
+
+    /**
      * @brief 清空所有的
      */
     void Clear()
@@ -56,4 +71,4 @@ private:
     mutable OpenThreads::Mutex  m_listMutex;
 };
 
-#endif //SAFETY_LIST_HEADER_H
+#endif //SAFETY_UNIQUE_LIST_HEADER_H

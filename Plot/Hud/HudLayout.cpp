@@ -6,11 +6,6 @@
 #include "Inner/IOsgViewPoint.h"
 #include <Hud/IViewHud.h>
 
-namespace
-{
-    CHudLayout* S_pHudLaytout = nullptr;
-}
-
 bool operator==(osg::Vec3Array const& p1 ,osg::Vec3Array const& p2)
 {
     if(p1.asVector().size() != p2.asVector().size())
@@ -36,19 +31,29 @@ public:
         m_pHudLaytout = pHudLayout;
     }
 
+    void DetachLayout()
+    {
+        clearControlState();
+        m_pHudLaytout = nullptr;
+    }
+
 protected:
     virtual bool handle( const osgGA::GUIEventAdapter& ea, osgGA::GUIActionAdapter& aa, osgEarth::Controls::ControlContext& cx )
     {
+        if(m_pHudLaytout == nullptr)
+        {
+            return false;
+        }
         //只有左键拖拽lable
         if(ea.getEventType() == osgGA::GUIEventAdapter::PUSH && ea.getButtonMask() == osgGA::GUIEventAdapter::LEFT_MOUSE_BUTTON)
         {
-            S_pHudLaytout = m_pHudLaytout;
+            m_dragging = true;
             float canvasYtm = cx._vp->height() - (ea.getY() - cx._view->getCamera()->getViewport()->y());
             float canvasXtm = ea.getX() - cx._view->getCamera()->getViewport()->x();
             HudPos pos1 = m_pHudLaytout->GetHudPos();
             canvasX = pos1.nX - canvasXtm;
             canvasY = pos1.nY - canvasYtm;
-            const_cast<ISceneGraph*>(m_pHudLaytout->GetBoundSceneGraph())->GetMainWindow()->GetMainViewPoint()->GetHud()->SetCurrentHaveSelect(true);
+            setHudSelection(true);
         }
         else if(ea.getEventType() == osgGA::GUIEventAdapter::RELEASE /*&& ea.getButtonMask() == osgGA::GUIEventAdapter::LEFT_MOUSE_BUTTON*/)
         {
@@ -56,17 +61,19 @@ protected:
         }
         else if(ea.getEventType() == osgGA::GUIEventAdapter::DOUBLECLICK)
         {
-            for(auto index = m_pHudLaytout->m_pAllObserver.begin();index != m_pHudLaytout->m_pAllObserver.end();++index)
+            CHudLayout* layout = m_pHudLaytout;
+            const auto observers = layout->m_pAllObserver.Snapshot();
+            observers.Notify([layout](const IHudLayoutMouseObserver* observer)
             {
-                (*index)->DoubleClick(m_pHudLaytout);
-            }
+                observer->DoubleClick(layout);
+            });
         }
         else if(ea.getEventType() == osgGA::GUIEventAdapter::SCROLL) //地图操作不截断
         {
             return false;
         }
 
-        if(ea.getEventType() == osgGA::GUIEventAdapter::FRAME && S_pHudLaytout && S_pHudLaytout == m_pHudLaytout)
+        if(ea.getEventType() == osgGA::GUIEventAdapter::FRAME && m_dragging)
         {
             float canvasYtm = cx._vp->height() - (ea.getY() - cx._view->getCamera()->getViewport()->y());
             float canvasXtm = ea.getX() - cx._view->getCamera()->getViewport()->x();
@@ -94,10 +101,13 @@ protected:
             m_pHudLaytout->SetHudPos(newPos);
             if(!m_beMoved) m_beMoved = true;
             auto size = this->renderSize();
-            for(auto index = m_pHudLaytout->m_pAllObserver.begin();index != m_pHudLaytout->m_pAllObserver.end();++index)
+            CHudLayout* layout = m_pHudLaytout;
+            const auto position = newPos;
+            const auto observers = layout->m_pAllObserver.Snapshot();
+            observers.Notify([layout,position,size](const IHudLayoutMouseObserver* observer)
             {
-                (*index)->Move(m_pHudLaytout,newPos,size.x(),size.y());
-            }
+                observer->Move(layout,position,size.x(),size.y());
+            });
 
             // aa.requestRedraw();
             return(true);
@@ -201,34 +211,92 @@ protected:
 
             }
         }
-        else if(ea.getEventType() == osgGA::GUIEventAdapter::DRAG && !S_pHudLaytout)
+        else if(ea.getEventType() == osgGA::GUIEventAdapter::DRAG && !m_dragging)
         {
             return false;
         }
-        // return false;
-        // if(S_pHudLaytout && S_pHudLaytout != m_pHudLaytout)
-        // {
-        //     return false;
-        // }
         return osgEarth::Controls::Container::handle(ea,aa,cx);
     }
 private:
+    void setHudSelection(bool selected)
+    {
+        auto scene = m_pHudLaytout ?
+            const_cast<ISceneGraph*>(m_pHudLaytout->GetBoundSceneGraph()) : nullptr;
+        auto window = scene ? scene->GetMainWindow() : nullptr;
+        auto viewport = window ? window->GetMainViewPoint() : nullptr;
+        if(selected)
+        {
+            m_selectedViewPort = viewport;
+            m_selectedHud = viewport ? viewport->GetHud() : nullptr;
+        }
+        // 清理只使用按下时取得的 HUD，不调用可能创建 HUD 的 GetHud()。
+        if(viewport && viewport == m_selectedViewPort && m_selectedHud)
+        {
+            m_selectedHud->SetCurrentHaveSelect(selected);
+        }
+        if(!selected)
+        {
+            m_selectedViewPort = nullptr;
+            m_selectedHud = nullptr;
+        }
+    }
+
     void clearControlState()
     {
-        S_pHudLaytout = nullptr;
+        const bool wasDragging = m_dragging;
+        m_dragging = false;
         canvasX = canvasY = 0;
-        if(m_pHudLaytout)
+        if(wasDragging)
         {
-            const_cast<ISceneGraph*>(m_pHudLaytout->GetBoundSceneGraph())->GetMainWindow()->GetMainViewPoint()->GetHud()->SetCurrentHaveSelect(false);
+            setHudSelection(false);
         }
     }
 private:
     CHudLayout* m_pHudLaytout;
+    IViewPort* m_selectedViewPort{};
+    IViewHud* m_selectedHud{};
     float canvasX, canvasY;
+    bool m_dragging = false;
     bool m_beMoved = false;
     HudPos newPos;
     HudPos lastPos;
 };
+
+CHudLayout::~CHudLayout()
+{
+    CHudLayout::PrepareForRemoval();
+    delete m_pScenePos;
+    delete m_pMoveScenePos;
+}
+
+void CHudLayout::PrepareForRemoval()
+{
+    if(m_bRemovalPrepared)
+    {
+        return;
+    }
+    m_pAllObserver.Close();
+    if(auto pBox = dynamic_cast<CVBox*>(m_pLayout.get()))
+    {
+        pBox->DetachLayout();
+    }
+    m_pAllChild.clear();
+    m_childLifetimes.clear();
+    m_line = nullptr;
+    if(m_pLayout.valid())
+    {
+        // 控件由 Container 的控件列表管理，不能只清除 OSG 子节点。
+        m_pSceneGraph->SceneGraphRender()->AddUpdateOperation(
+                    new CClearContainer(m_pLayout.get()));
+    }
+    ImplHudNode<IHudLayout>::PrepareForRemoval();
+}
+
+bool CHudLayout::IsChildAlive(IOsgSceneNode* pNode) const
+{
+    auto found = m_childLifetimes.find(pNode);
+    return found != m_childLifetimes.end() && !found->second.expired();
+}
 
 bool CHudLayout::AddHudNode(IHudNode *pNode)
 {
@@ -244,6 +312,20 @@ bool CHudLayout::AddHudNode(IHudNode *pNode)
     }
 
     IOsgSceneNode* pOsgSceneNode = pNode->AsOsgSceneNode();
+    if(pOsgSceneNode == nullptr)
+    {
+        return false;
+    }
+    auto pControl = dynamic_cast<osgEarth::Controls::Control*>(pOsgSceneNode->GetRealNode());
+    if(pControl == nullptr)
+    {
+        return false;
+    }
+    if(!IsChildAlive(pOsgSceneNode))
+    {
+        m_pAllChild.remove(pOsgSceneNode);
+        m_childLifetimes.erase(pOsgSceneNode);
+    }
 
     auto findItor = std::find(m_pAllChild.begin(),m_pAllChild.end(),pOsgSceneNode);
     if (findItor == m_pAllChild.end())
@@ -251,8 +333,9 @@ bool CHudLayout::AddHudNode(IHudNode *pNode)
         m_pSceneGraph->SceneGraphRender()->AddUpdateOperation(
                     new CAddControl2Container(
                         m_pLayout.get(),
-                        dynamic_cast<osgEarth::Controls::Control*>(pOsgSceneNode->GetRealNode())));
+                        pControl));
         m_pAllChild.push_back(pOsgSceneNode);
+        m_childLifetimes[pOsgSceneNode] = pOsgSceneNode->GetLifetime();
         return(true);
     }
 
@@ -277,7 +360,7 @@ bool CHudLayout::RemoveHudNode(IHudNode *pNode)
         osgEarth::Controls::ControlVector vControl;
         for(auto one : m_pAllChild)
         {
-            if(one != pOsgSceneNode)
+            if(one != pOsgSceneNode && IsChildAlive(one))
             {
                 vControl.push_back(dynamic_cast<osgEarth::Controls::Control*>(one->GetRealNode()));
             }
@@ -287,6 +370,8 @@ bool CHudLayout::RemoveHudNode(IHudNode *pNode)
                         m_pLayout.get(),
                         vControl));
 
+        m_pAllChild.erase(findItor);
+        m_childLifetimes.erase(pOsgSceneNode);
         pNode->HudTypeChanged();
     }
 
@@ -295,35 +380,12 @@ bool CHudLayout::RemoveHudNode(IHudNode *pNode)
 
 bool CHudLayout::SubObserver(const IHudLayoutMouseObserver *pObserver)
 {
-    if (nullptr == pObserver)
-    {
-        return(false);
-    }
-
-    auto findItor = std::find(m_pAllObserver.begin(),m_pAllObserver.end(),pObserver);
-    if (findItor == m_pAllObserver.end())
-    {
-        m_pAllObserver.push_back(pObserver);
-        return(true);
-    }
-    return(false);
+    return m_pAllObserver.Add(pObserver,false);
 }
 
 bool CHudLayout::UnSubObserver(const IHudLayoutMouseObserver *pObserver)
 {
-    if (nullptr == pObserver)
-    {
-        return(false);
-    }
-
-    auto findItor = std::find(m_pAllObserver.begin(),m_pAllObserver.end(),pObserver);
-    if (findItor == m_pAllObserver.end())
-    {
-        return(false);
-    }
-
-    m_pAllObserver.erase(findItor);
-    return(true);
+    return m_pAllObserver.Remove(pObserver);
 }
 
 std::list<IHudNode *> CHudLayout::GetAllChildrenNode()
@@ -331,6 +393,10 @@ std::list<IHudNode *> CHudLayout::GetAllChildrenNode()
     std::list<IHudNode *> retlist;
     for(auto one : m_pAllChild)
     {
+        if(!IsChildAlive(one))
+        {
+            continue;
+        }
         if(IHudNode * node1 = dynamic_cast<IHudNode *>(one))
             retlist.push_back(node1);
     }
@@ -351,6 +417,12 @@ void CHudLayout::FrameCall()
 {
     if(m_bLayoutChanged)
     {
+        // 旧容器可能仍被异步操作持有，先解除其指向业务对象的反向指针。
+        if(auto pBox = dynamic_cast<CVBox*>(m_pLayout.get()))
+        {
+            pBox->DetachLayout();
+        }
+        m_line = nullptr;
         osgEarth::Controls::Container* pContainer=nullptr;
         if(LAYOUT_VERTICAL == m_emType)
         {
@@ -366,7 +438,10 @@ void CHudLayout::FrameCall()
         osgEarth::Controls::ControlVector vControl;
         for(auto one : m_pAllChild)
         {
-            vControl.push_back(dynamic_cast<osgEarth::Controls::Control*>(one->GetRealNode()));
+            if(IsChildAlive(one))
+            {
+                vControl.push_back(dynamic_cast<osgEarth::Controls::Control*>(one->GetRealNode()));
+            }
         }
         m_pSceneGraph->SceneGraphRender()->AddUpdateOperation(
                     new CAddControls2Container(

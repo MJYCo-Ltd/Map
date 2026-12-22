@@ -4,6 +4,8 @@
 #include <list>
 #include <osgGA/GUIEventHandler>
 #include <QObject>
+#include <QPointer>
+#include <osg/ref_ptr>
 #include <SceneGraph/IWindow.h>
 
 class QThread;
@@ -61,7 +63,7 @@ public:
      * @brief 获取Osg的窗口
      * @return
      */
-    QtFBOWindow* GetOsgWindow(){return(m_pFBOWindow);}
+    QtFBOWindow* GetOsgWindow(){return(m_pFBOWindow.get());}
 
     /**
      * @brief 订阅消息
@@ -81,20 +83,22 @@ public:
      * @brief 初始化窗口
      */
     void InitWindow();
+
+    /// 保留窗口消息入口，先解除所有视口及其订阅。
+    void ReleaseViewPoints();
 protected:
     ISceneGraph*    m_pSceneGraph{};
     QThread*        m_pThread{};
     QtRender*       m_pRender{};
-    QtOsgWindow*    m_pWindow{};        /// Qt的窗口
-    QWidget*        m_pWidget{};        /// 返回Widget窗口
-    QtFBOWindow*    m_pFBOWindow{};     /// osg窗口
+    QPointer<QtOsgWindow> m_pWindow;     /// Qt的窗口
+    QPointer<QWidget> m_pWidget;        /// 返回Widget窗口
+    osg::ref_ptr<QtFBOWindow> m_pFBOWindow; /// osg窗口
     QtViewPort*     m_pMainViewPoint{}; ///
     int             m_nType{};
     int             m_nFrameRate{60};          /// 帧率
     bool            m_bInit{false};
     bool            m_bCanChange{true};
     std::list<QtViewPort*> m_vOtherViewPoint;
-    std::list<IWindowMessageObserver*> m_allWindowMessageObserver;
 };
 
 #endif // CMYQTWINDOW_H

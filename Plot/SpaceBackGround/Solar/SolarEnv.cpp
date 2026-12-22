@@ -46,8 +46,13 @@ void CSolarEnv::CreateSolar()
 
         CPlanetModel* pPlanet = new CPlanetModel(m_pSceneGraph,i);
 
+        auto node = pPlanet->GetNode();
+        if (node == nullptr || !this->addChild(node))
+        {
+            delete pPlanet;
+            continue;
+        }
         m_mapPlanet[i] = pPlanet;
-        this->addChild(pPlanet->GetNode());
     }
 
     m_pSun = new CSunModel;

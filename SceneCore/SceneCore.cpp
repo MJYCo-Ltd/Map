@@ -1,5 +1,7 @@
 #include <QtCore/qsystemdetection.h>
 #include <QSurfaceFormat>
+#include <QCoreApplication>
+#include <QThread>
 #include <osg/DeleteHandler>
 #include <osgEarth/Registry>
 #include <osgEarth/Capabilities>
@@ -53,6 +55,15 @@ ISceneCore *GetSceneCore()
 /// 移除核心
 void CloseSceneCore()
 {
+    QCoreApplication* application = QCoreApplication::instance();
+    if(application && QThread::currentThread() != application->thread())
+    {
+        QMetaObject::invokeMethod(application,[]()
+        {
+            CloseSceneCore();
+        },Qt::QueuedConnection);
+        return;
+    }
     if(nullptr != s_gMapCore)
     {
         delete s_gMapCore;

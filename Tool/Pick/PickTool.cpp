@@ -13,6 +13,7 @@ IToolBase *CreateTool(ISceneGraph *pSceneGraph,
         return(new CPointPick(pSceneGraph,pToolSelector));
     else if(sInterfaceName == s_sIntersectionPick)
         return(new IntersectionPick(pSceneGraph,pToolSelector));
+    return nullptr;
 }
 
 bool QueryInterface(std::string& sInterfaceName)

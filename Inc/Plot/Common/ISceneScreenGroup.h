@@ -21,8 +21,8 @@ public:
      * @brief 设置标牌是否避让
      * @return
      */
-    void SetAvoid(bool bAvoid)JUDGE_EQUAL_CALL_FUNCTION(bAvoid,m_bAvoid,AvoidChanged)
-    bool IfAvoid() const {return(m_bAvoid);}
+    void SetAvoid(bool bAvoid){std::lock_guard<std::mutex> lock(m_propertyMutex);JUDGE_EQUAL_CALL_FUNCTION(bAvoid,m_bAvoid,AvoidChanged)}
+    bool IfAvoid() const {std::lock_guard<std::mutex> lock(m_propertyMutex);return(m_bAvoid);}
 protected:
     virtual ~ISceneScreenGroup(){}
     virtual void AvoidChanged()=0;

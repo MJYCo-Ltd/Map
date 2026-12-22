@@ -22,28 +22,28 @@ public:
      * @brief 设置观察张角
      * @param dFovy [deg][0~180]
      */
-    void SetFovy(double dFovy)JUDGE_POSITIVE_DOUBLE_CALL_FUNCTION(dFovy,m_dFovy,ParameterChanged)
-    double Fovy()const{return(m_dFovy);}
+    void SetFovy(double dFovy){std::lock_guard<std::mutex> lock(m_propertyMutex);JUDGE_POSITIVE_DOUBLE_CALL_FUNCTION(dFovy,m_dFovy,ParameterChanged)}
+    double Fovy()const{std::lock_guard<std::mutex> lock(m_propertyMutex);return(m_dFovy);}
 
     /**
      * @brief 设置观察的纵横比
      */
-    void SetAspect(double dAspect)JUDGE_POSITIVE_DOUBLE_CALL_FUNCTION(dAspect,m_dAspect,ParameterChanged)
-    double Aspect()const{return(m_dAspect);}
+    void SetAspect(double dAspect){std::lock_guard<std::mutex> lock(m_propertyMutex);JUDGE_POSITIVE_DOUBLE_CALL_FUNCTION(dAspect,m_dAspect,ParameterChanged)}
+    double Aspect()const{std::lock_guard<std::mutex> lock(m_propertyMutex);return(m_dAspect);}
 
     /**
      * @brief 设置分析位置
      * @attention rViewPint.stPos 位置为具体的位置
      */
-    void SetViewPoint(const SceneViewPoint& rViewPoint)JUDGE_EQUAL_CALL_FUNCTION(rViewPoint,m_stViewPoint,ParameterChanged)
-    const SceneViewPoint& ViewPoint()const{return(m_stViewPoint);}
+    void SetViewPoint(const SceneViewPoint& rViewPoint){std::lock_guard<std::mutex> lock(m_propertyMutex);JUDGE_EQUAL_CALL_FUNCTION(rViewPoint,m_stViewPoint,ParameterChanged)}
+    SceneViewPoint ViewPoint()const{std::lock_guard<std::mutex> lock(m_propertyMutex);return(m_stViewPoint);}
 
     /**
      * @brief 设置视点是不是地理信息
      * @attention
      */
-    void SetPosIsGeo(bool bIsGeo)JUDGE_EQUAL_CALL_FUNCTION(bIsGeo,m_bIsGeoPos,ParameterChanged);
-    bool PosIsGeo(){return(m_bIsGeoPos);}
+    void SetPosIsGeo(bool bIsGeo){std::lock_guard<std::mutex> lock(m_propertyMutex);JUDGE_EQUAL_CALL_FUNCTION(bIsGeo,m_bIsGeoPos,ParameterChanged)}
+    bool PosIsGeo(){std::lock_guard<std::mutex> lock(m_propertyMutex);return(m_bIsGeoPos);}
 protected:
     virtual ~ISceneVisualGroup(){}
     virtual void ParameterChanged()=0;

@@ -5,6 +5,7 @@
 
 class CAtmosphere
 {
+    friend class CMap;
 public:
     CAtmosphere(ISceneGraph* pSceneGraph);
 

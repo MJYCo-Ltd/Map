@@ -1,5 +1,4 @@
-#include <QGuiApplication>
-#include <QDebug>
+#include <QQuickItem>
 #include <ISceneCore.h>
 #include <SceneGraph/ISceneGraphManager.h>
 #include "AppGlobal.h"
@@ -20,13 +19,16 @@ QAppGlobal::~QAppGlobal()
 void QAppGlobal::setOsgItem(QQuickItem *pOsgItem)
 {
     m_pOsgItem = pOsgItem;
-    auto pSeneGraph = GetSceneCore()->GetSceneGraphManager()->FindSceneGraph(pOsgItem);
-    m_pPlotMap->SetSceneGraph(pSeneGraph);
+    plotALine();
 }
 
 void QAppGlobal::plotALine()
 {
-    m_pPlotMap->PlotLine();
+    auto pOsgItem = m_pOsgItem.data();
+    auto core = pOsgItem ? GetSceneCore() : nullptr;
+    auto manager = core ? core->GetSceneGraphManager() : nullptr;
+    auto pSeneGraph = manager ? manager->FindSceneGraph(pOsgItem) : nullptr;
+    m_pPlotMap->SetSceneGraph(pSeneGraph);
 }
 
 void QAppGlobal::clearPlot()

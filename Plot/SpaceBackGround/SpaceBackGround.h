@@ -69,9 +69,9 @@ public:
     void UpdateMatrix(const Math::CMatrix&);
 
     /**
-     * @brief 重写子类显隐控制
+     * @brief 在解锁后的帧更新中应用相机显隐
      */
-    void VisibleChanged();
+    void FrameCall() override;
 protected:
     osg::observer_ptr<CSkyNode> m_pSkyNode;
 };

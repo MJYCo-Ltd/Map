@@ -24,10 +24,10 @@ public:
 
                 view->getCamera()->getViewMatrixAsLookAt(m_vEye,m_vCenter,m_vUp);
 
-                QMetaObject::invokeMethod(m_pViewPort,"EyePos",Q_ARG(double,m_vEye.x()),
-                                          Q_ARG(double,m_vEye.y()),Q_ARG(double,m_vEye.z()));
-                QMetaObject::invokeMethod(m_pViewPort,"LookDir",Q_ARG(double,m_vCenter.x()),
-                                          Q_ARG(double,m_vCenter.y()),Q_ARG(double,m_vCenter.z()));
+                m_pViewPort->QueuePosition(&IViewPortMessageObserver::EypePos,
+                                          m_vEye.x(),m_vEye.y(),m_vEye.z());
+                m_pViewPort->QueuePosition(&IViewPortMessageObserver::LookDir,
+                                          m_vCenter.x(),m_vCenter.y(),m_vCenter.z());
             }
         }
 

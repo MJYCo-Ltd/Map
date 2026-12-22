@@ -42,8 +42,8 @@ protected:
      */
     void UpdateNode();
 protected:
-    ScenePos     m_stPos1;
-    ScenePos     m_stPos2;
+    ScenePos     m_stPos1{};
+    ScenePos     m_stPos2{};
     ISceneGraph*  m_pSceneGraph{};
     IMapPolygon*  m_pPolygon{};
 };

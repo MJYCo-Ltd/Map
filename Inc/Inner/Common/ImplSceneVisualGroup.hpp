@@ -1,9 +1,9 @@
 #ifndef IMPL_SCENE_VISUAL_GROUP_H
 #define IMPL_SCENE_VISUAL_GROUP_H
 
-#include <set>
-
+#include <VersionMathCommon.h>
 #include <GisMath/GisMath.h>
+#include <SceneGraph/ViewType.h>
 #include <Inner/Common/ImplSceneGroup.hpp>
 #include <Inner/ILoadResource.h>
 #include <osgDB/WriteFile>
@@ -31,10 +31,16 @@ class ImplSceneVisualGroup:public ImplSceneGroup<T>
 public:
     CONSTRUCTOR(ImplSceneVisualGroup,ImplSceneGroup<T>)
 
+    ~ImplSceneVisualGroup() override
+    {
+        // 在本类虚函数和覆盖对象仍有效时，解除仍存活子节点的绑定。
+        ImplSceneGroup<T>::PrepareForRemoval();
+    }
+
 protected:
     void InitNode()
     {
-        ImplSceneNode<T>::InitNode();
+        ImplCommonSceneNode<T>::InitNode();
 
         m_pTexture2D = new osg::Texture2D;
         m_pTexture2D->setTextureSize(1024, 1024);
@@ -64,37 +70,58 @@ protected:
         m_pHiddenColor = new osg::Uniform("hiddenColor", osg::Vec4(1.0, 0.0, 0.0, 1.0));
         m_pVisibleColor = new osg::Uniform("visibleColor", osg::Vec4(0.0, 1.0, 0.0, 1.0));
         m_pDepthTexture = new osg::Uniform("depthTexture",1);
-        m_pDepthTexture = new osg::Uniform("depthTexture",1);
         m_pFar = new osg::Uniform(osg::Uniform::FLOAT,"fFar");
         m_pNear = new osg::Uniform(osg::Uniform::FLOAT,"fNear");
+        m_pVisualOverlay = new osg::StateSet;
+        m_pVisualOverlay->setTextureAttribute(1,m_pTexture2D.get());
+        m_pVisualOverlay->addUniform(m_pTextureProjMatrix.get());
+        m_pVisualOverlay->addUniform(m_pTextureViewMatrix.get());
+        m_pVisualOverlay->addUniform(m_pDepthTexture.get());
+        m_pVisualOverlay->addUniform(m_pVisibleColor.get());
+        m_pVisualOverlay->addUniform(m_pHiddenColor.get());
+        m_pVisualOverlay->addUniform(m_pFar.get());
+        m_pVisualOverlay->addUniform(m_pNear.get());
         m_pCamera->getOrCreateStateSet()->setDefine("VISUAL_CAMERA");
 
         ImplSceneGroup<T>::SetGroupNode(m_pCamera.get());
     }
 
-    /// 更新
-    void FrameCall()
+    void CaptureFrameProperties() override
     {
-        if(m_bParameterChanged)
+        ImplSceneGroup<T>::CaptureFrameProperties();
+        m_bFrameParameterChanged=std::exchange(m_bParameterChanged,false);
+        if(m_bFrameParameterChanged)
+        {
+            m_frameFovy=T::m_dFovy;
+            m_frameAspect=T::m_dAspect;
+            m_frameIsGeoPos=T::m_bIsGeoPos;
+            m_frameViewPoint=T::m_stViewPoint;
+        }
+    }
+
+    /// 更新
+    void UpdateNodeFrame() override
+    {
+        if(m_bFrameParameterChanged)
         {
             /// 设置投影矩阵
-            m_pCamera->setProjectionMatrixAsPerspective(T::m_dFovy,T::m_dAspect,
-                                                        T::m_stViewPoint.fDistance*1e-4,T::m_stViewPoint.fDistance);
-            m_pFar->set(T::m_stViewPoint.fDistance);
-            m_pNear->set(float(T::m_stViewPoint.fDistance*1e-4));
+            m_pCamera->setProjectionMatrixAsPerspective(m_frameFovy,m_frameAspect,
+                                                        m_frameViewPoint.fDistance*1e-4,m_frameViewPoint.fDistance);
+            m_pFar->set(m_frameViewPoint.fDistance);
+            m_pNear->set(float(m_frameViewPoint.fDistance*1e-4));
 
             osg::Vec3d eye,center,up;
-            if(T::m_bIsGeoPos)
+            if(m_frameIsGeoPos)
             {
-                Math::CMatrix local2Global = GisMath::LOCAL2GLOBAL(T::m_stViewPoint.stPos.dX*DD2R,T::m_stViewPoint.stPos.dY*DD2R);
+                Math::CMatrix local2Global = GisMath::LOCAL2GLOBAL(m_frameViewPoint.stPos.dX*DD2R,m_frameViewPoint.stPos.dY*DD2R);
                 /// 计算射线方线
-                Math::CVector vLocal = Math::CVecMat::VecPolar((90-T::m_stViewPoint.fAzimuth)*DD2R,T::m_stViewPoint.fElev*DD2R
-                                                               ,T::m_stViewPoint.fDistance);
+                Math::CVector vLocal = Math::CVecMat::VecPolar((90-m_frameViewPoint.fAzimuth)*DD2R,m_frameViewPoint.fElev*DD2R
+                                                               ,m_frameViewPoint.fDistance);
                 Math::CVector vGlobal=local2Global*vLocal;
 
                 /// 将经纬度转成
                 double dX,dY,dZ;
-                GisMath::LBH2XYZ(T::m_stViewPoint.stPos.dX*DD2R,T::m_stViewPoint.stPos.dY*DD2R,T::m_stViewPoint.stPos.dZ,
+                GisMath::LBH2XYZ(m_frameViewPoint.stPos.dX*DD2R,m_frameViewPoint.stPos.dY*DD2R,m_frameViewPoint.stPos.dZ,
                                  dX,dY,dZ);
 
                 vGlobal(0) += dX;
@@ -110,75 +137,32 @@ protected:
             }
             else
             {
-                eye.set(T::m_stViewPoint.stPos.dX,T::m_stViewPoint.stPos.dY,T::m_stViewPoint.stPos.dZ);
-                Math::CVector vLocal = Math::CVecMat::VecPolar((90-T::m_stViewPoint.fAzimuth)*DD2R,T::m_stViewPoint.fElev*DD2R
-                                                               ,T::m_stViewPoint.fDistance);
-                center.set(T::m_stViewPoint.stPos.dX+vLocal.GetX(),
-                           T::m_stViewPoint.stPos.dY+vLocal.GetY(),
-                           T::m_stViewPoint.stPos.dZ+vLocal.GetZ());
+                eye.set(m_frameViewPoint.stPos.dX,m_frameViewPoint.stPos.dY,m_frameViewPoint.stPos.dZ);
+                Math::CVector vLocal = Math::CVecMat::VecPolar((90-m_frameViewPoint.fAzimuth)*DD2R,m_frameViewPoint.fElev*DD2R
+                                                               ,m_frameViewPoint.fDistance);
+                center.set(m_frameViewPoint.stPos.dX+vLocal.GetX(),
+                           m_frameViewPoint.stPos.dY+vLocal.GetY(),
+                           m_frameViewPoint.stPos.dZ+vLocal.GetZ());
                 up.set(0.,0.,1.);
             }
             m_pCamera->setViewMatrixAsLookAt(eye,center,up);
 
             m_pTextureViewMatrix->set(m_pCamera->getViewMatrix());
             m_pTextureProjMatrix->set(m_pCamera->getProjectionMatrix());
-            m_bParameterChanged=false;
         }
 
-        if(m_bChildInsert)
-        {
-            for(auto one : m_listInsertChild)
-            {
-                for(auto oneSceneNode :this->m_setChildNode)
-                {
-                    if(one == oneSceneNode->AsOsgSceneNode()->GetRealNode())
-                    {
-                        if(oneSceneNode->AsCommonSceneNode())
-                        {
-                            oneSceneNode->AsCommonSceneNode()->StateSet()|=VISUAL_STATE;
-                            one->setStateSet(T::m_pSceneGraph->ResouceLoader()->GetOrCreateStateSet(oneSceneNode->AsCommonSceneNode()->StateSet()));
-                        }
-                    }
-                }
-
-                one->getOrCreateStateSet()->setTextureAttribute(1, m_pTexture2D.get());
-                one->getOrCreateStateSet()->addUniform(m_pTextureProjMatrix);
-                one->getOrCreateStateSet()->addUniform(m_pTextureViewMatrix);
-                one->getOrCreateStateSet()->addUniform(m_pDepthTexture);
-                one->getOrCreateStateSet()->addUniform(m_pVisibleColor);
-                one->getOrCreateStateSet()->addUniform(m_pHiddenColor);
-                one->getOrCreateStateSet()->addUniform(m_pFar);
-                one->getOrCreateStateSet()->addUniform(m_pNear);
-            }
-            m_listInsertChild.clear();
-            m_bChildInsert=false;
-        }
-
-        ImplSceneGroup<T>::FrameCall();
     }
 
     /// 增加了一个节点
-    void InsertChildNode(osg::Node* pNode)
+    void InsertChildNode(ISceneNode* pSceneNode,osg::Node*) override
     {
-        SET_TRUE_NODE_UPDATE(m_bChildInsert)
-        m_listInsertChild.push_back(pNode);
-
+        pSceneNode->AsOsgSceneNode()->BindVisualOverlay(m_pVisualOverlay.get());
     }
 
     /// 删除了一个节点
-    void RemoveChildNode(osg::Node* pNode)
+    void RemoveChildNode(ISceneNode* pSceneNode,osg::Node*) override
     {
-        for(auto oneSceneNode :this->m_setChildNode)
-        {
-            if(pNode == oneSceneNode->AsOsgSceneNode()->GetRealNode())
-            {
-                if(oneSceneNode->AsCommonSceneNode())
-                {
-                    oneSceneNode->AsCommonSceneNode()->RemoveStateSet(VISUAL_STATE);
-                    break;
-                }
-            }
-        }
+        pSceneNode->AsOsgSceneNode()->UnbindVisualOverlay(m_pVisualOverlay.get());
     }
 
     /// 参数更新
@@ -187,6 +171,7 @@ protected:
     osg::observer_ptr<osg::Camera> m_pCamera;
     osg::ref_ptr<osg::Image>       m_pImage;
     osg::ref_ptr<osg::Texture2D>   m_pTexture2D;
+    osg::ref_ptr<osg::StateSet>    m_pVisualOverlay;
     osg::ref_ptr<osg::Uniform>     m_pTextureViewMatrix;
     osg::ref_ptr<osg::Uniform>     m_pTextureProjMatrix;
     osg::ref_ptr<osg::Uniform>     m_pDepthTexture;
@@ -195,9 +180,12 @@ protected:
     osg::ref_ptr<osg::Uniform>     m_pFar;
     osg::ref_ptr<osg::Uniform>     m_pNear;
 
-    std::list<osg::ref_ptr<osg::Node>> m_listInsertChild;
     bool m_bParameterChanged{false};
-    bool m_bChildInsert{false};
+    bool m_bFrameParameterChanged{false};
+    double m_frameFovy{45.};
+    double m_frameAspect{1.};
+    bool m_frameIsGeoPos{true};
+    SceneViewPoint m_frameViewPoint;
 };
 
 #endif // IMPL_SCENE_GROUP_H

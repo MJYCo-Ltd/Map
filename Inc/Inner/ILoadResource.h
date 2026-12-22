@@ -1,19 +1,12 @@
 #ifndef INCLUDE_HEADER_LOADRESOURCE_H
 #define INCLUDE_HEADER_LOADRESOURCE_H
 #include <string>
-
-namespace osg
-{
-    class Node;
-    class Image;
-    class Texture2D;
-    class StateSet;
-}
-
-namespace osgText
-{
-    class Font;
-}
+#include <osg/ref_ptr>
+#include <osg/Node>
+#include <osg/Image>
+#include <osg/Texture2D>
+#include <osg/StateSet>
+#include <osgText/Font>
 
 class QImage;
 struct RGBAData;
@@ -62,7 +55,7 @@ public:
      * @param bIsRef     是否是相对路径[相对GetPath()下的路径]
      * @return
      */
-    virtual osg::Node* LoadNode(const std::string& sModelPath,bool bIsRef=true,bool bRefresh=false)=0;
+    virtual osg::ref_ptr<osg::Node> LoadNode(const std::string& sModelPath,bool bIsRef=true,bool bRefresh=false)=0;
 
     /**
      * @brief 加载纹理
@@ -70,8 +63,8 @@ public:
      * @param bIsRef       是否是相对路径[相对GetPath()下的路径]
      * @return
      */
-    virtual osg::Texture2D* LoadTexture(const std::string& sTexturePath, bool bIsRef=true)=0;
-    virtual osg::Texture2D* LoadTexture(osg::Image*)=0;
+    virtual osg::ref_ptr<osg::Texture2D> LoadTexture(const std::string& sTexturePath, bool bIsRef=true)=0;
+    virtual osg::ref_ptr<osg::Texture2D> LoadTexture(osg::Image*)=0;
 
     /**
      * @brief 加载字体
@@ -79,7 +72,7 @@ public:
      * @param bIsRef    是否是相对路径[相对GetPath()下的路径]
      * @return
      */
-    virtual osgText::Font*  LoadFont(const std::string& sFontPath,bool bIsRef=true)=0;
+    virtual osg::ref_ptr<osgText::Font> LoadFont(const std::string& sFontPath,bool bIsRef=true)=0;
 
     /**
      * @brief 加载图片
@@ -91,9 +84,9 @@ public:
      *                    否则将对图片进行缩放
      * @return
      */
-    virtual osg::Image* LoadImage(const std::string& sImagePath, int nWidth=0, int nHeight=0,bool bIsRef=true)=0;
-    virtual osg::Image* LoadImage(const QImage& rQImage)=0;
-    virtual osg::Image* LoadImage(const RGBAData*)=0;
+    virtual osg::ref_ptr<osg::Image> LoadImage(const std::string& sImagePath, int nWidth=0, int nHeight=0,bool bIsRef=true)=0;
+    virtual osg::ref_ptr<osg::Image> LoadImage(const QImage& rQImage)=0;
+    virtual osg::ref_ptr<osg::Image> LoadImage(const RGBAData*)=0;
 
     /**
      * @brief 根据图片创建节点
@@ -105,9 +98,9 @@ public:
      *                    否则将对图片进行缩放
      * @return
      */
-    virtual osg::Node* CreateImageNode(const std::string& sImagePath, int nWidth=0 , int nHeight=0, bool bIsRef=true)=0;
-    virtual osg::Node* CreateImageNode(const QImage& rQImage)=0;
-    virtual osg::Node* CreateImageNode(const RGBAData*)=0;
+    virtual osg::ref_ptr<osg::Node> CreateImageNode(const std::string& sImagePath, int nWidth=0 , int nHeight=0, bool bIsRef=true)=0;
+    virtual osg::ref_ptr<osg::Node> CreateImageNode(const QImage& rQImage)=0;
+    virtual osg::ref_ptr<osg::Node> CreateImageNode(const RGBAData*)=0;
 
     /**
      * @brief 根据QImage产生某一值
@@ -119,7 +112,7 @@ public:
      * @brief 查找或者创建着色器
      * @return
      */
-    virtual osg::StateSet* GetOrCreateStateSet(unsigned enType)=0;
+    virtual osg::ref_ptr<osg::StateSet> GetOrCreateStateSet(unsigned enType)=0;
 
     /**
      * @brief 清空不再使用的资源

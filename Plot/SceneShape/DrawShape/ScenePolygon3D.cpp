@@ -9,10 +9,9 @@ void CScenePolygon3D::CreateShape()
 /// 更新图形
 void CScenePolygon3D::UpdateShape()
 {
-    if(m_bCountChanged)
+    m_pGeometry->removePrimitiveSet(0,m_pGeometry->getNumPrimitiveSets());
+    if(m_framePoints.size() > 2)
     {
-        if(m_listAllPos.Size() > 2)
-        {
             /// 更新数组
             UpdateVetrix();
             UpdateTopFaceVertex();
@@ -20,8 +19,7 @@ void CScenePolygon3D::UpdateShape()
             int nVertexCount = m_pVertexArray->size()/2;
 
             /// 移除所有的节点
-            m_pGeometry->removePrimitiveSet(0,m_pGeometry->getNumPrimitiveSets());
-            if(m_bShowBottom)
+            if(m_frameProperties.m_bShowBottom)
             {
                 osg::DrawElementsUShort* elBottom = new osg::DrawElementsUShort(GL_TRIANGLE_FAN);
                 m_pGeometry->addPrimitiveSet(elBottom);
@@ -69,63 +67,46 @@ void CScenePolygon3D::UpdateShape()
             elSide->push_back(0);
             elSide->push_back(nVertexCount);
 
-        }
-
-        m_bCountChanged = false;
     }
-
-    /// 如果高度改变了
-    if(m_bHeightChanged)
+    else
     {
-        UpdateTopFaceVertex();
-        m_bHeightChanged=false;
+        UpdateVetrix();
     }
 }
 
 /// 更新顶面的顶点
 void CScenePolygon3D::UpdateTopFaceVertex()
 {
-    int nIndex{0};
-
-    std::vector<ScenePos> vSourcePos;
-
-    if(nullptr != IPolygon3D::m_pDealPoint)
+    std::vector<ScenePos> vSourcePos(m_framePoints);
+    const size_t count = vSourcePos.size();
+    m_pVertexArray->resize(count*2);
+    for(ScenePos& rPos : vSourcePos)
     {
-        /// 首先通知形状更改，查看是否需要进行修改
-        IPolygon3D::m_pDealPoint->ShapeChanged();
+        rPos.dZ += m_frameProperties.m_dHeight;
+    }
 
-        m_listAllPos.Get(vSourcePos);
-        nIndex = vSourcePos.size();
-        ImplSceneShape<IPolygon3D>::m_pVertexArray->resize(vSourcePos.size()*2);
-
-        for(ScenePos& rPos : vSourcePos)
+    if(m_frameDealPoint)
+    {
+        m_frameDealPoint->Notify([](DealPoint* point)
         {
-            rPos.dZ += m_dHeight;
-        }
-
-        std::vector<ScenePos> vAllConverdPos(vSourcePos.size());
-        if(IPolygon3D::m_pDealPoint->Conversion(vSourcePos,vAllConverdPos))
+            point->ShapeChanged();
+        });
+        std::vector<ScenePos> converted(count);
+        bool convertedSuccessfully = false;
+        m_frameDealPoint->Notify([&](DealPoint* point)
         {
-            for(auto one : vAllConverdPos)
-            {
-                ImplSceneShape<IPolygon3D>::m_pVertexArray->at(nIndex++).set(one.dX,one.dY,one.dZ);
-            }
+            convertedSuccessfully = point->Conversion(vSourcePos,converted);
+        });
+        if(convertedSuccessfully &&
+           converted.size() == count)
+        {
+            vSourcePos.swap(converted);
         }
     }
-    else
+
+    size_t nIndex = count;
+    for(const auto& one : vSourcePos)
     {
-        m_listAllPos.Get(vSourcePos);
-        nIndex = vSourcePos.size();
-
-        for(ScenePos& rPos : vSourcePos)
-        {
-            rPos.dZ += m_dHeight;
-        }
-
-        ImplSceneShape<IPolygon3D>::m_pVertexArray->resize(vSourcePos.size()*2);
-        for(auto one : vSourcePos)
-        {
-            ImplSceneShape<IPolygon3D>::m_pVertexArray->at(nIndex++).set(one.dX,one.dY,one.dZ);
-        }
+        m_pVertexArray->at(nIndex++).set(one.dX,one.dY,one.dZ);
     }
 }

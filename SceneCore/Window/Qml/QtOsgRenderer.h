@@ -4,21 +4,18 @@
 #include <QQuickFramebufferObject>
 #include <QOpenGLShaderProgram>
 #include <QOpenGLVertexArrayObject>
-#include <ISceneCore.h>
+#include <memory>
 #include <Qml/QtOsgItem.h>
 #include "../QtFBOWindow.h"
+
+struct QtOsgFrame;
 
 class QtOsgRenderer : public QObject,public QQuickFramebufferObject::Renderer
 {
     Q_OBJECT
 public:
-    QtOsgRenderer(ISceneGraph* pSceneGraph);
+    QtOsgRenderer(const std::shared_ptr<QtQuickBinding>& binding, quint64 renderer);
     ~QtOsgRenderer();
-
-    /**
-     * @brief 初始化窗口
-     */
-    void InitSurface();
 
     /**
      * @brief 渲染函数
@@ -30,22 +27,23 @@ public:
      * @param pQuickFBO
      */
     void synchronize(QQuickFramebufferObject *pQuickFBO);
-    QtFBOWindow* GetFBOWindow(){return(m_pFBOWindow);}
 
     QOpenGLFramebufferObject *createFramebufferObject(const QSize &size);
-public slots:
-    void UpdateTexture();
 private:
-    ISceneGraph*   m_pSceneGraph{};/// 场景图
-    QtOsgItem*           m_pOsgItem{};
-    QtFBOWindow*         m_pFBOWindow{}; /// 渲染窗口
+    friend struct QtQuickRetryTestAccess;
+    void RetryLocked();
+    void ResetRetryLocked();
+    /// 调用方持有绑定锁；这里只同步等待 OSG 线程，不调用 GUI。
+    bool PrepareLocked();
+    std::shared_ptr<QtQuickBinding> m_binding;
+    const quint64 m_renderer;
+    std::shared_ptr<QtOsgFrame> m_frame;
+    QMetaObject::Connection m_frameConnection;
+    QSize m_size;
     QOpenGLShaderProgram* m_pProgram{};
     QOpenGLVertexArrayObject *m_pVao{};
-    QOpenGLFramebufferObject* m_pFBO{};
-    uint                  m_unTextureID{};
     bool                 m_bInitOpengl{false};
-    bool                 m_bInitSys{false};
-    bool                 m_bUpdate{false};
+    bool                 m_bPrepared{false};
 };
 
 #endif // QTOSGRENDERER_H
