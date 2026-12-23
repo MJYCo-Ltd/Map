@@ -1,13 +1,9 @@
 #ifndef NODEFRAME_FLASH_PIXELS_HPP
 #define NODEFRAME_FLASH_PIXELS_HPP
 
-#include <QOpenGLFramebufferObject>
+#include "PixelView.hpp"
 #include <QOpenGLFunctions>
-#include <osg/FrameStamp>
 #include <osg/Geode>
-#include <osg/State>
-#include <osgViewer/Viewer>
-#include <osgViewer/GraphicsWindow>
 
 // 在 main.cpp 定义真实 Scene/Resources 后包含；调用时已有当前离屏 Qt 上下文。
 void TestFlashPixels()
@@ -49,35 +45,12 @@ void TestFlashPixels()
     ability->SetFlashFreq(1);
     scene.renderer.UpdateRender();
 
-    QOpenGLFramebufferObjectFormat format;
-    format.setAttachment(QOpenGLFramebufferObject::CombinedDepthStencil);
-    QOpenGLFramebufferObject target(96,96,format);
-    if(!Check(target.isValid() && target.bind(),"flash pixels require a real Qt FBO")) return;
-    osg::ref_ptr<osg::Group> root=new osg::Group;
-    root->addChild(first.GetRealNode());
-    root->addChild(other.GetRealNode());
-    osgEarth::VirtualProgram::getOrCreate(root->getOrCreateStateSet());
+    PixelView view(96,96);
+    if(!Check(view.valid(),"flash pixels require a real Qt FBO")) return;
+    view.root->addChild(first.GetRealNode());
+    view.root->addChild(other.GetRealNode());
     osg::ref_ptr<osg::Uniform> frameTime=new osg::Uniform("osg_FrameTime",.75f);
-    root->getOrCreateStateSet()->addUniform(frameTime);
-    osg::ref_ptr<osgViewer::GraphicsWindowEmbedded> window=
-        new osgViewer::GraphicsWindowEmbedded(0,0,96,96);
-    window->setDefaultFboId(target.handle());
-    window->getState()->setUseModelViewAndProjectionUniforms(true);
-    window->getState()->setUseVertexAttributeAliasing(true);
-    osgViewer::Viewer viewer;
-    viewer.setThreadingModel(osgViewer::Viewer::SingleThreaded);
-    viewer.setReleaseContextAtEndOfFrameHint(false);
-    auto camera=viewer.getCamera();
-    camera->setGraphicsContext(window);
-    camera->setViewport(0,0,96,96);
-    camera->setDrawBuffer(GL_COLOR_ATTACHMENT0);
-    camera->setReadBuffer(GL_COLOR_ATTACHMENT0);
-    camera->setClearColor(osg::Vec4(0,0,0,1));
-    camera->setProjectionMatrixAsOrtho(-1,1,-1,1,-1,1);
-    camera->setViewMatrix(osg::Matrix::identity());
-    camera->setComputeNearFarMode(osg::CullSettings::DO_NOT_COMPUTE_NEAR_FAR);
-    viewer.setSceneData(root);
-    viewer.realize();
+    view.root->getOrCreateStateSet()->addUniform(frameTime);
     auto render=[&](float phase,const char* label,int red,int green,int blue) {
         // 仅控制相位，颜色、频率和 shader 来自真实模板与 Data/GLSL/Flash.glsl。
         for(auto node : {first.GetRealNode(),other.GetRealNode(),ownFlashChild.GetRealNode()})
@@ -87,11 +60,7 @@ void TestFlashPixels()
                 state->getUniform("flashStartTime")->set(0.f);
         }
         frameTime->set(phase);
-        viewer.advance(phase);
-        viewer.getFrameStamp()->setReferenceTime(phase);
-        viewer.eventTraversal();
-        viewer.updateTraversal();
-        viewer.renderingTraversals();
+        view.render(phase);
         unsigned char pixels[3][4]{};
         auto gl=QOpenGLContext::currentContext()->functions();
         for(int column=0;column<3;++column)
@@ -125,11 +94,6 @@ void TestFlashPixels()
     first.SetFlashFreq(2);
     scene.renderer.UpdateRender();
     render(.375f,"color and frequency updates must affect only the selected group",3,7,7);
-    viewer.setDone(true);
-    viewer.setSceneData(nullptr);
-    root->releaseGLObjects(window->getState());
-    window->getState()->releaseGLObjects();
-    target.release();
 }
 
 #endif

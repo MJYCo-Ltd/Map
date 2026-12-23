@@ -19,6 +19,9 @@ HEADERS += \
     FactoryLifecycle.hpp \
     FactoryValidation.hpp \
     FlashPixels.hpp \
+    PixelView.hpp \
+    LinePixels.hpp \
+    VisualPixels.hpp \
     MemoryImages.hpp \
     ../../Plot/PlotManager/MapNodeFactory.h \
     ../../SceneCore/SceneGraph/QtRender.h \
@@ -45,9 +48,12 @@ SOURCES += \
     ../../SceneCore/Window/QtEventMap.cpp \
     ../../SceneCore/Window/Widget/QtOsgWindow.cpp \
     ../../Plot/SceneShape/DrawShape/SceneSCone.cpp \
+    ../../Plot/SceneShape/DrawShape/SceneLine.cpp \
     ../../Plot/SceneShape/DrawShape/SceneImage.cpp \
     ../../Plot/SceneShape/DrawShape/SceneLabel.cpp \
     ../../Plot/Hud/HudButton.cpp \
     ../../Plot/Hud/HudLayout.cpp \
+    ../../Plot/SpaceBackGround/Solar/PlanetModel.cpp \
     ../../SceneCore/SceneGraph/ResourceLod.cpp \
-    ../../SceneCore/SceneGraph/ResourceLoadExtern.cpp
+    ../../SceneCore/SceneGraph/ResourceLoadExtern.cpp \
+    ../../SceneCore/MyNotify.cpp

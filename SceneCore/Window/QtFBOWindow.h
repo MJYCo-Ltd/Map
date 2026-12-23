@@ -26,6 +26,7 @@ class QInputEvent;
 class QHoverEvent;
 class QDropEvent;
 class IWindowMessageObserver;
+namespace osg { class State; }
 
 class QtFBOWindow:public osgViewer::GraphicsWindowEmbedded
 {
@@ -53,6 +54,10 @@ public:
      *                    给 pToShareContext
      */
     bool InitContext(QOpenGLContext *pToShareContext);
+
+    /// OSG treats GL_POINT_SPRITE as invalid in core profiles; initialize it
+    /// from the active Qt context before scene state application.
+    static void ConfigurePointSpriteState(osg::State* state,QOpenGLContext* context);
 
     /**
      * @brief 初始化界面

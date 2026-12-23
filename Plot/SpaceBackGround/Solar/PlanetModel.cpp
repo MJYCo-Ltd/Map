@@ -141,6 +141,7 @@ void CPlanetModel::MakePlanet()
     m_pLodNode->SetNodeChangeType(m_pLodNode->NODE_SCREEN_PIXEL);
 
     m_pCameraNode->SetRenderIndex(m_nRenderBin);
+    m_pCameraNode->MergeStateSet(DONT_WRIT_DEPTH);
     /// 设置显示层级
     std::vector<float> vLevelInfo;
     vLevelInfo.push_back(20.f);
@@ -155,6 +156,7 @@ void CPlanetModel::MakePlanet()
     m_pPointNode->SetPointSize(20.f);
     m_pPointNode->SetColor(sceneColor);
     m_pPointNode->SetImage("Space/pixmaps/star.png");
+    m_pPointNode->AddPoint(0, ScenePos());
 
     m_pEllipsoid->SetShowBack(false);
     m_pEllipsoid->SetDrawType(m_pEllipsoid->FULL_PART);

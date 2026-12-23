@@ -13,8 +13,11 @@
 #include <vector>
 #include <QApplication>
 #include <QDebug>
+#include <QDir>
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
+#include <QTemporaryDir>
+#include <QFile>
 #include <osg/Depth>
 #include <osg/CullFace>
 #include <osg/Geometry>
@@ -37,6 +40,7 @@
 #include "Plot/SceneShape/DrawShape/SceneImage.h"
 #include "Plot/SceneShape/DrawShape/SceneLabel.h"
 #include "SceneCore/SceneGraph/ResourceLod.h"
+#include "SceneCore/MyNotify.h"
 
 bool TestSceneLifecycle();
 bool TestResourceCache();
@@ -1485,11 +1489,46 @@ void TestImageWithoutGeometry()
             "late image must restore the pick mask when shown");
     }
 }
+
+void TestNotifyFileLifecycle()
+{
+    QTemporaryDir temporary;
+    if(!Check(temporary.isValid(),"notify test temporary directory"))
+    {
+        return;
+    }
+    const QString logDirectory = temporary.path() + QDir::separator();
+    const std::string directory = logDirectory.toStdString();
+#ifdef Q_OS_WIN
+    const QString logPath = temporary.filePath(QStringLiteral("notify.log"));
+#else
+    const QString logPath = temporary.filePath(QStringLiteral("notify.test.log"));
+#endif
+    QFile log(logPath);
+    for(const char* marker : {"first", "second"})
+    {
+        {
+            osg::ref_ptr<CMyNotify> handler = new CMyNotify(directory,"notify.test");
+            handler->notify(osg::INFO,marker);
+        }
+        Check(log.open(QIODevice::ReadOnly) && log.readAll() == marker,
+            "reopened notify log must contain the current marker");
+        log.close();
+    }
+
+    const std::string missingDirectory = (temporary.path() + QStringLiteral("/missing/")).toStdString();
+    {
+        osg::ref_ptr<CMyNotify> failed = new CMyNotify(missingDirectory,"notify.test");
+        failed->notify(osg::INFO,"ignored\n");
+    }
+}
 }
 
 #include "FactoryLifecycle.hpp"
 #include "MemoryImages.hpp"
 #include "FlashPixels.hpp"
+#include "LinePixels.hpp"
+#include "VisualPixels.hpp"
 
 int main(int argc,char* argv[])
 {
@@ -1519,7 +1558,12 @@ int main(int argc,char* argv[])
         if(!Check(surface.isValid() && context.makeCurrent(&surface),
             "OpenGL preflight requires a current default offscreen context")) return 1;
         const bool compatible = CheckCurrentOpenGLCompatibility(false);
-        if(compatible) TestFlashPixels();
+        if(compatible)
+        {
+            TestFlashPixels();
+            TestLinePixels();
+            TestVisualPixels();
+        }
         context.doneCurrent();
         if(!compatible) return 1;
     }
@@ -1554,6 +1598,7 @@ int main(int argc,char* argv[])
     TestImages();
     TestLabel();
     TestImageWithoutGeometry();
+    TestNotifyFileLifecycle();
     std::cout << "NodeFrame: " << failures << " failure(s)" << std::endl;
     return failures == 0 ? 0 : 1;
 }

@@ -16,6 +16,13 @@
 #include <SceneGraph/INodeAbility.h>
 #include <Inner/OsgExtern/NodeAbilityManager.h>
 
+// Stored only on a private visual StateSet, identifying the callback we own.
+struct VisualOverlayCullBinding final:public osg::Referenced
+{
+    explicit VisualOverlayCullBinding(osg::NodeCallback* value):callback(value){}
+    osg::ref_ptr<osg::NodeCallback> callback;
+};
+
 /**
  *  实现ISceneNode所有的接口
  */
@@ -157,6 +164,12 @@ protected:
 
     void ApplyFrameStateSet()
     {
+        // The private StateSet owns just this binding's callback. Removing it
+        // from the chain leaves horizon and application callbacks intact.
+        auto previous=m_pProgramNode->getStateSet();
+        if(previous)
+            if(auto binding=dynamic_cast<VisualOverlayCullBinding*>(previous->getUserData()))
+                m_pProgramNode->removeCullCallback(binding->callback);
         const unsigned state = m_unStateSet | m_frameAbilityState |
                 (m_frameVisualOverlay.valid() ? unsigned(VISUAL_STATE) : 0u);
         osg::ref_ptr<osg::StateSet> stateSet =
@@ -164,7 +177,7 @@ protected:
         if(m_frameVisualOverlay.valid() || HasFrameUniforms())
         {
             stateSet = stateSet.valid() ?
-                        new osg::StateSet(*stateSet,osg::CopyOp::SHALLOW_COPY) :
+                        new osg::StateSet(*stateSet,osg::CopyOp::DEEP_COPY_USERDATA) :
                         new osg::StateSet;
         }
         if(m_frameVisualOverlay.valid())
@@ -175,6 +188,12 @@ protected:
             for(const auto& one : m_frameVisualOverlay->getUniformList())
             {
                 stateSet->addUniform(one.second.first.get(),one.second.second);
+            }
+            if(auto source=dynamic_cast<osg::NodeCallback*>(m_frameVisualOverlay->getUserData()))
+            {
+                auto callback=dynamic_cast<osg::NodeCallback*>(source->clone(osg::CopyOp::SHALLOW_COPY));
+                stateSet->setUserData(new VisualOverlayCullBinding(callback));
+                m_pProgramNode->addCullCallback(callback);
             }
         }
         if(stateSet.valid())

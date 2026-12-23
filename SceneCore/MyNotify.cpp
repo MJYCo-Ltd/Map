@@ -29,8 +29,6 @@ CMyNotify::~CMyNotify()
 {
     if(m_bInit)
     {
-        fflush(m_pFile);
         fclose(m_pFile);
-        delete m_pFile;
     }
 }

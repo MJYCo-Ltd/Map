@@ -9,16 +9,78 @@
 #include <Plot/SceneShape/IImage.h>
 #include <Plot/IPlot.h>
 #include <Plot/NodeCreate.h>
-#include <Plot/SceneShape/ILine.h>
 #include <Plot/Common/ISceneModel.h>
 #include <Plot/Map/IMap.h>
 #include <Plot/Map/SpaceEnv/ISpaceEnv.h>
 #include <Inner/OsgExtern/IOsgMapSceneNode.h>
 #include <sstream>
+#include <algorithm>
+#include <cmath>
+#include <osg/Vec3d>
 #include "SatelliteShow.h"
 #include "GisMath/GisMath.h"
 
 static char S_3DSatllite[]="ISatellite";
+
+namespace
+{
+// Only the display polyline is resampled. Ephemerides and 2D ECF tracks remain unchanged.
+std::vector<ScenePos> BuildOrbitLine(const std::vector<double>& times,
+    const std::vector<Math::CVector>& samples,size_t first,size_t last)
+{
+    std::vector<ScenePos> points;
+    points.reserve(last-first);
+    size_t remainingInsertions=65536;
+    for(size_t i=first;i<last;++i)
+    {
+        const auto& sample=samples[i];
+        if(sample.Size() < 3) return {};
+        const osg::Vec3d p1(sample(0),sample(1),sample(2));
+        if(!std::isfinite(p1.x()) || !std::isfinite(p1.y()) || !std::isfinite(p1.z())) return {};
+        if(i == first || remainingInsertions == 0 || sample.Size() < 6 || samples[i-1].Size() < 6)
+        {
+            points.push_back(ScenePos{p1.x(),p1.y(),p1.z()});
+            continue;
+        }
+        const auto& previous=samples[i-1];
+        const osg::Vec3d p0(previous(0),previous(1),previous(2));
+        const osg::Vec3d chord=p1-p0;
+        // MJD differences are days; velocities are metres/second.
+        const double seconds=(times[i]-times[i-1])*86400.0;
+        const osg::Vec3d m0=osg::Vec3d(previous(3),previous(4),previous(5))*seconds;
+        const osg::Vec3d m1=osg::Vec3d(sample(3),sample(4),sample(5))*seconds;
+        const double distance=chord.length(),travel0=m0.length(),travel1=m1.length();
+        // Degenerate timestamps/velocities, repeated positions and undersampled whole turns
+        // cannot establish an arc: retain their original segment rather than inventing loops.
+        if(!std::isfinite(seconds) || seconds <= 0 || !std::isfinite(distance) || distance <= 1.0e-6 ||
+           !std::isfinite(travel0) || !std::isfinite(travel1) || travel0 <= 0 || travel1 <= 0 ||
+           travel0 > distance*4 || travel1 > distance*4 || m0*chord < 0 || m1*chord < 0)
+        {
+            points.push_back(ScenePos{p1.x(),p1.y(),p1.z()});
+            continue;
+        }
+        const osg::Vec3d a=(p0-p1)*2+m0+m1,b=(p1-p0)*3-m0*2-m1;
+        // A cubic's second derivative is linear. Its endpoint maximum bounds each
+        // subsegment's chord error by M/(8*n*n), without a recursive allocation tree.
+        const double secondDerivative=std::max((b*2).length(),(a*6+b*2).length());
+        const double tolerance=std::max(1.0,std::min(250.0,distance*1.0e-4));
+        const size_t limit=std::min<size_t>(64,remainingInsertions+1);
+        const size_t subdivisions=std::isfinite(secondDerivative) ?
+            static_cast<size_t>(std::clamp(std::ceil(std::sqrt(secondDerivative/(8*tolerance))),
+                                          1.0,static_cast<double>(limit))) : 1;
+        for(size_t step=1;step<subdivisions;++step)
+        {
+            const double t=static_cast<double>(step)/subdivisions;
+            const auto point=((a*t+b)*t+m0)*t+p0;
+            points.push_back(ScenePos{point.x(),point.y(),point.z()});
+        }
+        remainingInsertions-=subdivisions-1;
+        // Keep the supplied endpoint exactly, including the last sample of the full day.
+        points.push_back(ScenePos{p1.x(),p1.y(),p1.z()});
+    }
+    return points;
+}
+}
 
 bool CSatelliteShow::PrepareDependencies()
 {
@@ -237,17 +299,7 @@ void CSatelliteShow::SetJ2000Oribit(const std::vector<double> &vTime, const std:
     m_dEnd = vTime[vTime.size()-1];
     m_dStep = vTime[1]-vTime[0];
 
-    std::vector<ScenePos> vTemp;
-    vTemp.resize(rOribitInfo.size());
-    int nIndex(0);
-    // 输入同时更新两种表现，切换投影不需要重新输入轨道。
-    for (auto iter = rOribitInfo.begin(); iter != rOribitInfo.end(); ++iter, ++nIndex)
-    {
-        vTemp[nIndex].dX = iter->GetX();
-        vTemp[nIndex].dY = iter->GetY();
-        vTemp[nIndex].dZ = iter->GetZ();
-    }
-    m_pOribit->SetMultPos(vTemp);
+    m_pOribit->SetMultPos(BuildOrbitLine(vTime,rOribitInfo,0,rOribitInfo.size()));
     NowTimeChanged();
 }
 
@@ -350,25 +402,27 @@ const SceneAttitude &CSatelliteShow::GetSensorAttitude(int id) const
 
 void CSatelliteShow::UpdateJ2000OribitShow(double beginTime, double duration)
 {
-    if (m_vdMjd.size() > 2)
+    if(duration == 0)
+    {
+        m_pOribit->SetMultPos(std::vector<ScenePos>());
+        if(m_vdMjd.size() > 2)
+            Cal2DOribit(std::vector<Math::CVector>());
+        return;
+    }
+    if (m_vdMjd.size() >= 2 && m_vdMjd.size() == m_vOribit.size())
     {
         double dStep = m_vdMjd[1] - m_vdMjd[0];
         double dTimeCount = 0;
 
-        std::vector<ScenePos> vTemp;
+        size_t first=m_vOribit.size(),last=first;
         std::vector<Math::CVector> v2DOribitInfo;
         int index = 0;
         for (auto iter = m_vOribit.begin();iter != m_vOribit.end();++iter)
         {
-            ScenePos pos;
-            pos.dX = iter->GetX();
-            pos.dY = iter->GetY();
-            pos.dZ = iter->GetZ();
-            if (duration == 0)
-                break;
             if (dTimeCount * 86400 >= beginTime)
             {
-                vTemp.push_back(pos);
+                first=std::min(first,static_cast<size_t>(index));
+                last=static_cast<size_t>(index)+1;
                 if (static_cast<size_t>(index) < m_vEcfOribit.size())
                     v2DOribitInfo.push_back(m_vEcfOribit[index]);
             }
@@ -377,8 +431,9 @@ void CSatelliteShow::UpdateJ2000OribitShow(double beginTime, double duration)
             dTimeCount += dStep;
             index++;
         }
-        m_pOribit->SetMultPos(vTemp);
-        Cal2DOribit(v2DOribitInfo);
+        m_pOribit->SetMultPos(BuildOrbitLine(m_vdMjd,m_vOribit,first,last));
+        if(m_vdMjd.size() > 2)
+            Cal2DOribit(v2DOribitInfo);
     }
 }
 

@@ -4,6 +4,7 @@
 #include <iostream>
 #include <iomanip>
 #include <memory>
+#include <limits>
 #include <set>
 #include <vector>
 #include <thread>
@@ -19,6 +20,7 @@
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
 #include <QOpenGLFramebufferObject>
+#include <QOpenGLFunctions>
 #include <QQuickItem>
 #include <QSemaphore>
 #include <QTemporaryDir>
@@ -31,10 +33,12 @@
 #include <osg/Geometry>
 #include <osg/Camera>
 #include <osg/StateSet>
-#include <osg/Texture2D>
 #include <osg/Uniform>
 #include <osg/LightSource>
 #include <osg/NodeVisitor>
+#include <osg/LOD>
+#include <osg/Geode>
+#include <osg/PrimitiveSet>
 #include <osg/observer_ptr>
 #include <osgEarth/Map>
 #include <osgEarth/EarthManipulator>
@@ -69,6 +73,7 @@
 #include <Plot/Map/IMapCoverImage.h>
 #include <Plot/SceneShape/ILabel.h>
 #include <Plot/SceneShape/IImage.h>
+#include <Plot/SpaceBackGround/Solar/PlanetModel.h>
 #include <ExternShape/MapArc.h>
 #include <ExternShape/MapCircle.h>
 #include <ExternShape/MapExternLine.h>
@@ -78,6 +83,8 @@
 #include "LoadMap/CSimpleLabel.h"
 #include <Plot/Map/IMapObserver.h>
 #include <Plot/SatelliteShow/ISatellite.h>
+#include <Plot/SceneShape/ILine.h>
+#include <Satellite/SGP4.h>
 #include <Tool/ITool.h>
 #include "SceneCore/SceneGraph/SceneGraphManager.h"
 #include "SceneCore/SceneGraph/QtSceneGraph.h"
@@ -85,6 +92,9 @@
 #include "SceneCore/SceneGraph/MyEarthManipulator.h"
 #include "SceneCore/Window/QtWindow.h"
 #include "SceneCore/Window/QtFBOWindow.h"
+#include "PixelView.hpp"
+
+extern void InitSolarName();
 
 namespace
 {
@@ -200,6 +210,384 @@ private:
     QMetaObject::Connection connection;
     bool correctThread{true};
 };
+
+class FindPlanetLod final:public osg::NodeVisitor
+{
+public:
+    FindPlanetLod():osg::NodeVisitor(TRAVERSE_ALL_CHILDREN) {}
+    void apply(osg::LOD& node) override
+    {
+        if(!lod) lod = &node;
+        traverse(node);
+    }
+    osg::observer_ptr<osg::LOD> lod;
+};
+
+class FindPlanetGeometry final:public osg::NodeVisitor
+{
+public:
+    FindPlanetGeometry():osg::NodeVisitor(TRAVERSE_ALL_CHILDREN) {}
+    void apply(osg::Geometry& node) override
+    {
+        if(!geometry) geometry = &node;
+        traverse(node);
+    }
+    void apply(osg::Geode& node) override
+    {
+        for(unsigned index = 0; index < node.getNumDrawables(); ++index)
+        {
+            geometry = dynamic_cast<osg::Geometry*>(node.getDrawable(index));
+            if(geometry) return;
+        }
+        traverse(node);
+    }
+    osg::ref_ptr<osg::Geometry> geometry;
+};
+
+bool TestPlanetLodPixels(QOpenGLContext& shared,QOffscreenSurface& surface)
+{
+    bool passed = true;
+    const auto check = [&passed](bool value,const std::string& message) {
+        if(!value) { passed = false; std::cerr << "FAIL: " << message << std::endl; }
+        return value;
+    };
+    CSceneGraphManager manager;
+    ISceneGraph* scene = manager.CreateSceneGraph(ISceneGraph::SCENEGRAPH_USER);
+    MapFrames frames;
+    if(!check(scene && frames.Init(scene,shared),
+        "initialize real scene frame updates for planetary LOD pixel regression")) return false;
+
+    if(!check(shared.makeCurrent(&surface),
+        "make shared Qt context current for planetary pixel view")) return false;
+    PixelView pixels(128,128);
+    if(!check(pixels.valid(),"create planetary pixel view in current Qt context")) return false;
+    struct PixelResult
+    {
+        size_t count{0};
+        GLenum error{GL_NO_ERROR};
+        float minimumDepth{1.0f};
+    };
+    const auto hasDrawnPixels = [&pixels] {
+        pixels.render();
+        std::vector<unsigned char> rgba(128u * 128u * 4u);
+        auto functions = QOpenGLContext::currentContext()->functions();
+        functions->glFinish();
+        functions->glReadPixels(0,0,128,128,GL_RGBA,GL_UNSIGNED_BYTE,rgba.data());
+        size_t drawn = 0;
+        for(size_t index = 0; index < rgba.size(); index += 4)
+            if(rgba[index] > 8 || rgba[index+1] > 8 || rgba[index+2] > 8) ++drawn;
+        std::vector<float> depths(128u * 128u,1.0f);
+        functions->glReadPixels(0,0,128,128,GL_DEPTH_COMPONENT,GL_FLOAT,depths.data());
+        const float minimumDepth = *std::min_element(depths.begin(),depths.end());
+        return PixelResult{drawn,functions->glGetError(),minimumDepth};
+    };
+    pixels.camera()->setProjectionMatrixAsPerspective(45.0,1.0,1.0e5,1.0e10);
+    InitSolarName();
+
+    const auto checkPlanet = [&](osg::Node* node,const char* name,double farDistance,
+                                 double nearDistance,bool rotateAtFar) {
+        FindPlanetLod lodFinder;
+        node->accept(lodFinder);
+        if(!check(lodFinder.lod.valid() && lodFinder.lod->getNumChildren() == 2,
+            std::string(name) + " must expose sphere and screen point LOD children")) return false;
+        FindPlanetGeometry pointFinder;
+        lodFinder.lod->getChild(1)->accept(pointFinder);
+        auto vertices = pointFinder.geometry.valid() ?
+            dynamic_cast<osg::Vec3Array*>(pointFinder.geometry->getVertexArray()) : nullptr;
+        if(!check(vertices && vertices->size() == 1 &&
+            vertices->front() == osg::Vec3(0,0,0),
+            std::string(name) + " point must contain exactly one local-origin vertex")) return false;
+
+        pixels.camera()->setViewMatrixAsLookAt(osg::Vec3d(0,0,farDistance),
+            osg::Vec3d(0,0,0),osg::Vec3d(0,1,0));
+        const PixelResult farPixels = hasDrawnPixels();
+        pixels.camera()->setViewMatrixAsLookAt(osg::Vec3d(0,0,nearDistance),
+            osg::Vec3d(0,0,0),osg::Vec3d(0,1,0));
+        const PixelResult nearPixels = hasDrawnPixels();
+        if(!check(farPixels.count > 0 && nearPixels.count > farPixels.count &&
+            farPixels.error == GL_NO_ERROR && nearPixels.error == GL_NO_ERROR &&
+            farPixels.minimumDepth >= 1.0f - 1.0e-6f &&
+            nearPixels.minimumDepth >= 1.0f - 1.0e-6f,
+            std::string(name) + " must draw across point and sphere LODs without GL errors or depth writes"))
+        {
+            std::cerr << "planet LOD pixels " << name << " far=" << farPixels.count
+                      << " near=" << nearPixels.count << " gl=0x" << std::hex
+                      << farPixels.error << "/0x" << nearPixels.error << std::dec
+                      << " minDepth=" << farPixels.minimumDepth << '/' << nearPixels.minimumDepth
+                      << std::endl;
+            return false;
+        }
+        if(rotateAtFar)
+        {
+            pixels.camera()->setViewMatrixAsLookAt(osg::Vec3d(farDistance,0,0),
+                osg::Vec3d(0,0,0),osg::Vec3d(0,0,1));
+            const PixelResult rotated = hasDrawnPixels();
+            if(!check(rotated.count > 0 && rotated.error == GL_NO_ERROR &&
+                rotated.minimumDepth >= 1.0f - 1.0e-6f,
+                std::string(name) + " point LOD must stay visible after view rotation without GL errors or depth writes"))
+            {
+                std::cerr << "planet LOD pixels " << name << " rotated=" << rotated.count
+                          << " gl=0x" << std::hex << rotated.error << std::dec
+                          << " minDepth=" << rotated.minimumDepth << std::endl;
+                return false;
+            }
+        }
+        return true;
+    };
+
+    CPlanetModel moon(scene,9);
+    osg::Node* moonNode = moon.GetNode();
+    if(!check(moonNode && pixels.root->addChild(moonNode) && frames.Settle(),
+        "attach real moon and commit factory frame updates") ||
+        !checkPlanet(moonNode,"moon",1.0e8,1.0e7,true)) return false;
+    pixels.root->removeChild(moonNode);
+    CPlanetModel jupiter(scene,4);
+    osg::Node* jupiterNode = jupiter.GetNode();
+    if(!check(jupiterNode && pixels.root->addChild(jupiterNode) && frames.Settle(),
+        "attach real Jupiter and commit factory frame updates") ||
+        !checkPlanet(jupiterNode,"Jupiter",2.0e9,3.5e8,false)) return false;
+    return passed;
+}
+
+bool TestSatelliteOrbitPixels(QOpenGLContext& shared,QOffscreenSurface& surface)
+{
+    bool passed=true;
+    const auto check=[&](bool value,const char* message) {
+        if(!value) { passed=false; std::cerr << "FAIL: " << message << std::endl; }
+        return value;
+    };
+    CSceneGraphManager manager;
+    auto scene=manager.CreateSceneGraph(ISceneGraph::SCENEGRAPH_3D);
+    auto satellite=scene ? dynamic_cast<ISatellite*>(scene->GetPlot()->CreateSceneNode("ISatellite")) : nullptr;
+    MapFrames frames;
+    // The factory/MapFrames own updates, while only PixelView traverses this satellite's shaders.
+    // Existing map lifecycle tests below separately exercise satellites attached to the real map.
+    if(!check(satellite && frames.Init(scene,shared),
+        "initialize real satellite factory and map frames for orbit pixels")) return false;
+    satellite->SetOribitWidth(3);
+    satellite->SetOribitColor(SceneColor(1,1,1,1));
+    if(!check(frames.Settle(),"commit satellite orbit style")) return false;
+    // The satellite's ordinary model group is child 0; its real ILine program node is child 1.
+    auto group=satellite->AsOsgSceneNode()->GetOsgNode()->asGroup();
+    if(!check(group && group->getNumChildren() == 2,"satellite must retain its model and ILine children")) return false;
+    osg::ref_ptr<osg::Node> orbitNode=group->getChild(1);
+    FindPlanetGeometry finder;
+    orbitNode->accept(finder);
+    auto geometry=finder.geometry;
+    if(!check(geometry && geometry->getNumPrimitiveSets() == 1 &&
+        geometry->getPrimitiveSet(0)->getMode() == GL_LINE_STRIP,
+        "satellite orbit must use the actual ILine line-strip geometry")) return false;
+    if(!check(shared.makeCurrent(&surface),"make orbit pixel context current")) return false;
+    PixelView pixels(512,512);
+    if(!check(pixels.valid(),"create orbit pixel FBO")) return false;
+    pixels.root->addChild(orbitNode);
+    auto gl=shared.functions();
+    const auto vertices=[&] { return dynamic_cast<osg::Vec3Array*>(geometry->getVertexArray()); };
+    const auto render=[&] {
+        pixels.render();
+        std::vector<unsigned char> rgba(512u*512u*4u);
+        gl->glReadPixels(0,0,512,512,GL_RGBA,GL_UNSIGNED_BYTE,rgba.data());
+        check(gl->glGetError() == GL_NO_ERROR,"satellite orbit FBO must render without GL errors");
+        return rgba;
+    };
+    const auto submit=[&](const std::vector<double>& times,const std::vector<Math::CVector>& pv) {
+        satellite->SetJ2000Oribit(times,pv);
+        return check(frames.Settle(),"commit real satellite orbit vertices");
+    };
+    // Analytic circular input isolates width from actual nodal precession and front/back crossings.
+    const double epoch=60000.0,radius=7200000.0,period=6130.0;
+    const double omega=2.0*osg::PI/period;
+    const auto circle=[&](double seconds) {
+        const double a=omega*seconds;
+        return Math::CVector(radius*std::cos(a),radius*std::sin(a),0,
+            -radius*omega*std::sin(a),radius*omega*std::cos(a),0);
+    };
+    std::vector<double> times;
+    std::vector<Math::CVector> pv;
+    const auto checkCirclePixels=[&](const char* label) {
+        for(double extent : {9.0e6,1.3e7})
+        {
+            pixels.camera()->setProjectionMatrixAsOrtho(-extent,extent,-extent,extent,1.0e5,1.0e8);
+            pixels.camera()->setViewMatrixAsLookAt(osg::Vec3d(1.0e7,-1.4e7,2.6e7),
+                osg::Vec3d(),osg::Vec3d(0,0,1));
+            const auto rgba=render();
+            const auto matrix=pixels.camera()->getViewMatrix()*pixels.camera()->getProjectionMatrix()*
+                pixels.camera()->getViewport()->computeWindowMatrix();
+            double smallest=1000,largest=0;
+            for(int sample=0;sample<20;++sample)
+            {
+                const double seconds=(sample+.5)*300;
+                const auto p=circle(seconds),q=circle(seconds+1);
+                const osg::Vec3d center=osg::Vec3d(p(0),p(1),p(2))*matrix;
+                const osg::Vec3d ahead=osg::Vec3d(q(0),q(1),q(2))*matrix;
+                osg::Vec2d tangent(ahead.x()-center.x(),ahead.y()-center.y());
+                tangent.normalize();
+                const osg::Vec2d normal(-tangent.y(),tangent.x());
+                unsigned lit=0;
+                for(int y=std::max(0,int(center.y())-16);y<std::min(512,int(center.y())+17);++y)
+                    for(int x=std::max(0,int(center.x())-16);x<std::min(512,int(center.x())+17);++x)
+                    {
+                        const osg::Vec2d delta(x+.5-center.x(),y+.5-center.y());
+                        if(std::abs(delta*tangent) < 6 && std::abs(delta*normal) < 10 &&
+                           rgba[(static_cast<size_t>(y)*512+x)*4] > 127) ++lit;
+                    }
+                const double width=lit/12.0;
+                smallest=std::min(smallest,width); largest=std::max(largest,width);
+            }
+            std::cout << "Orbit pixels: " << label << "; extent=" << extent << "; width="
+                      << smallest << ".." << largest << "px" << std::endl;
+            if(!check(smallest >= 2.25 && largest <= 3.75,label))
+                std::cerr << "orbit normal-section widths: " << smallest << ".." << largest
+                          << "px, extent=" << extent << std::endl;
+        }
+    };
+    for(unsigned count : {22u,288u})
+    {
+        times.clear(); pv.clear();
+        for(unsigned i=0;i<count;++i) { times.push_back(epoch+i*300.0/86400.0); pv.push_back(circle(i*300.0)); }
+        if(!submit(times,pv)) return false;
+        checkCirclePixels(count == 22 ? "single orbit must retain a 3px curved contour" :
+            "full-day overlapping orbits must retain a 3px curved contour at every phase");
+    }
+    satellite->UpdateJ2000OribitShow(0,6000);
+    if(!check(frames.Settle(),"commit time-window circular orbit")) return false;
+    checkCirclePixels("time-window orbit must use the same curved 3px contour");
+
+    Satellite::CSGP4 sgp4("1 24792U 97020A 15295.80870870 .00000395 00000-0 13414-3 0  9995",
+        "2 24792 86.4009 210.8757 0002055 81.6361 278.5068 14.34222478966712");
+    if(!check(bool(sgp4),"load the actual LoadMap satellite 24792 TLE")) return false;
+    const double tleEpoch=sgp4.GetTLEEpoch();
+    times.clear(); pv.clear();
+    for(int seconds=0;seconds<86400;seconds+=300)
+    {
+        times.push_back(tleEpoch+seconds/86400.0);
+        pv.push_back(sgp4.CalPV(times.back()));
+        if(!check(pv.back().Size() == 6,"SGP4 sample must contain position and velocity")) return false;
+    }
+    // Compare independent SGP4 quarter-interval samples to the actual rendered polyline.
+    const auto checkSamples=[&](const std::vector<double>& sampleTimes,
+                               const std::vector<Math::CVector>& samples,size_t first,size_t last) {
+        const auto line=vertices();
+        if(!check(line && !line->empty(),"satellite must publish actual orbit vertices")) return;
+        size_t begin=0;
+        double largest=0;
+        bool originals=true;
+        for(size_t i=first;i<=last;++i)
+        {
+            const osg::Vec3 endpoint(samples[i](0),samples[i](1),samples[i](2));
+            size_t end=begin;
+            while(end<line->size() && line->at(end) != endpoint) ++end;
+            if(end == line->size()) { originals=false; break; }
+            if(i>first)
+                for(double fraction : {.25,.5,.75})
+                {
+                    const auto reference=sgp4.CalPV(sampleTimes[i-1]+(sampleTimes[i]-sampleTimes[i-1])*fraction);
+                    const osg::Vec3d point(reference(0),reference(1),reference(2));
+                    double nearest=1.0e100;
+                    for(size_t j=begin;j<end;++j)
+                    {
+                        const osg::Vec3d a=line->at(j),delta=osg::Vec3d(line->at(j+1))-a;
+                        const double length=delta.length2();
+                        const double t=length>0 ? std::clamp((point-a)*delta/length,0.0,1.0) : 0;
+                        nearest=std::min(nearest,(point-(a+delta*t)).length());
+                    }
+                    largest=std::max(largest,nearest);
+                }
+            begin=end;
+        }
+        check(originals && line->front() == osg::Vec3(samples[first](0),samples[first](1),samples[first](2)) &&
+            line->back() == osg::Vec3(samples[last](0),samples[last](1),samples[last](2)),
+            "curved orbit must preserve every original sample and the complete selected range in order");
+        std::cout << "SGP4 centerline: samples=" << sampleTimes.size() << " selected=" << first
+                  << ".." << last << " maximumError=" << largest << "m" << std::endl;
+        if(!check(largest < 1000,"actual SGP4 orbit centerline must stay within 1km of dense reference samples"))
+            std::cerr << "SGP4 maximum centerline error: " << largest << "m" << std::endl;
+    };
+    if(!submit(times,pv)) return false;
+    checkSamples(times,pv,0,pv.size()-1);
+    auto referenceLine=dynamic_cast<ILine*>(scene->GetPlot()->CreateSceneNode("ILine"));
+    if(!check(referenceLine != nullptr,"create real reference ILine")) return false;
+    referenceLine->SetLineWidth(3); referenceLine->SetColor(SceneColor(1,1,1,1));
+    std::vector<ScenePos> dense;
+    for(int seconds=0;seconds<=86100;seconds+=15)
+    {
+        const auto value=sgp4.CalPV(tleEpoch+seconds/86400.0);
+        dense.push_back(ScenePos{value(0),value(1),value(2)});
+    }
+    referenceLine->SetMultPos(dense);
+    if(!check(frames.Settle(),"commit independent dense SGP4 reference ILine")) return false;
+    const osg::Vec3d start(pv[0](0),pv[0](1),pv[0](2)),velocity(pv[0](3),pv[0](4),pv[0](5));
+    osg::Vec3d normal=start^velocity; normal.normalize();
+    osg::Vec3d radial=start; radial.normalize();
+    pixels.camera()->setViewMatrixAsLookAt((normal*2.6+radial*1.2)*1.0e7,osg::Vec3d(),normal^radial);
+    pixels.camera()->setProjectionMatrixAsOrtho(-9.0e6,9.0e6,-9.0e6,9.0e6,1.0e5,1.0e8);
+    const auto actual=render();
+    pixels.root->removeChild(orbitNode);
+    pixels.root->addChild(referenceLine->AsOsgSceneNode()->GetRealNode());
+    const auto reference=render();
+    unsigned mismatched=0,lit=0;
+    for(const auto& pair : {std::make_pair(&actual,&reference),std::make_pair(&reference,&actual)})
+        for(int y=1;y<511;++y)
+            for(int x=1;x<511;++x)
+                if((*pair.first)[(static_cast<size_t>(y)*512+x)*4] > 127)
+                {
+                    ++lit;
+                    bool found=false;
+                    for(int dy=-1;dy<=1;++dy) for(int dx=-1;dx<=1;++dx)
+                        found |= (*pair.second)[(static_cast<size_t>(y+dy)*512+x+dx)*4] > 127;
+                    if(!found) ++mismatched;
+                }
+    std::cout << "SGP4 contour: unmatched=" << mismatched << '/' << lit << " pixels" << std::endl;
+    if(!check(lit > 1000 && mismatched <= std::max(8u,lit/100),
+        "full-day actual SGP4 orbit pixels must follow the dense reference contour within one pixel"))
+        std::cerr << "SGP4 contour unmatched=" << mismatched << '/' << lit << std::endl;
+    pixels.root->removeChild(referenceLine->AsOsgSceneNode()->GetRealNode());
+    pixels.root->addChild(orbitNode);
+    satellite->UpdateJ2000OribitShow(599.5,600);
+    if(!check(frames.Settle(),"commit actual SGP4 display window")) return false;
+    checkSamples(times,pv,2,4); // Existing range selection includes the first sample beyond its end.
+    std::vector<double> irregularTimes;
+    std::vector<Math::CVector> irregularPV;
+    for(double seconds : {0.,80.,230.,500.,620.,910.,1080.})
+    {
+        irregularTimes.push_back(tleEpoch+seconds/86400.0);
+        irregularPV.push_back(sgp4.CalPV(irregularTimes.back()));
+    }
+    if(!submit(irregularTimes,irregularPV)) return false;
+    checkSamples(irregularTimes,irregularPV,0,irregularPV.size()-1);
+    const std::vector<Math::CVector> raw{circle(0),circle(300),circle(600)};
+    for(const auto& invalidTimes : {
+        std::vector<double>{epoch,epoch,epoch},
+        std::vector<double>{epoch,epoch-300.0/86400,epoch-600.0/86400},
+        std::vector<double>{epoch,std::numeric_limits<double>::quiet_NaN(),epoch+600.0/86400}})
+    {
+        if(!submit(invalidTimes,raw)) return false;
+        check(vertices() && vertices()->size() == raw.size(),
+            "nonincreasing or invalid times must retain raw segments without invented interpolated loops");
+    }
+    for(bool repeated : {false,true})
+    {
+        std::vector<Math::CVector> degenerate=raw;
+        for(auto& value : degenerate)
+            if(repeated) value=raw.front();
+            else for(int component=3;component<6;++component) value(component)=0;
+        if(!submit({epoch,epoch+300.0/86400,epoch+600.0/86400},degenerate)) return false;
+        check(vertices() && vertices()->size() == degenerate.size(),
+            "zero velocities and repeated positions must retain raw segments without spurious curvature");
+    }
+    if(!submit({epoch,epoch+300.0/86400},{raw[0],raw[1]})) return false;
+    const size_t twoPointCount=vertices() ? vertices()->size() : 0;
+    satellite->UpdateJ2000OribitShow(0,0);
+    if(!check(frames.Settle(),"commit zero-duration two-point orbit")) return false;
+    check(vertices() && vertices()->empty(),"zero display duration must clear even a two-point orbit");
+    satellite->UpdateJ2000OribitShow(0,300);
+    if(!check(frames.Settle(),"restore two-point orbit after zero display duration")) return false;
+    check(twoPointCount >= 2 && vertices() && vertices()->size() == twoPointCount &&
+        vertices()->front() == osg::Vec3(raw[0](0),raw[0](1),raw[0](2)) &&
+        vertices()->back() == osg::Vec3(raw[1](0),raw[1](1),raw[1](2)),
+        "nonzero display duration must restore the original complete curved two-point orbit");
+    return passed;
+}
 
 class MapObserver final:public IMapMessageObserver
 {
@@ -1420,6 +1808,21 @@ bool TestMapSwitch()
     {
         return false;
     }
+    if(!expect(TestPlanetLodPixels(shared,surface),
+        "real planetary LOD point and sphere pixel regression"))
+    {
+        shared.doneCurrent();
+        return false;
+    }
+    shared.doneCurrent();
+
+    if(!expect(TestSatelliteOrbitPixels(shared,surface),
+        "real satellite full-day orbit interpolation and pixel regression"))
+    {
+        shared.doneCurrent();
+        return false;
+    }
+    shared.doneCurrent();
 
     QTemporaryDir temporary;
     if(!expect(temporary.isValid(),"create local user-map fixture directory"))

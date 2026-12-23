@@ -1,6 +1,7 @@
 #include <osg/Stencil>
 #include <osg/PolygonStipple>
 #include <osgEarth/GeoData>
+#include <osgEarth/CullingUtils>
 #include <osgViewer/ViewerEventHandlers>
 #include <algorithm>
 #include <limits>
@@ -108,6 +109,8 @@ QtViewPort::QtViewPort(IRender *pRender,ISceneGraph *pSceneGraph):
     m_pRender(pRender)
 {
     m_pView = new osgViewer::View;
+    // 随当前相机的 cull traversal 提供真实视口，不能缓存在共享线状态上。
+    m_pView->getCamera()->addCullCallback(new osgEarth::Util::InstallCameraUniform);
 
     // 请求初值与相机实际清屏色一致，避免首次显式设置被错误去重。
     const auto& clearColor=m_pView->getCamera()->getClearColor();

@@ -39,35 +39,6 @@ uint HashRGBAPixels(unsigned width, unsigned height, const unsigned char* pixels
 }
 }
 
-class ViewPortChanged:public osg::StateSet::Callback
-{
-public:
-    ViewPortChanged(osg::Uniform* pUniform):cameraSize(pUniform){}
-
-    /// 回调函数
-    void operator() (osg::StateSet*, osg::NodeVisitor*nv)
-    {
-        if(nv)
-        {
-            auto eventVisitor = nv->asEventVisitor();
-            if(eventVisitor)
-            {
-                osgViewer::View* view = dynamic_cast<osgViewer::View*>(eventVisitor->getActionAdapter());
-                osg::Camera* camera = (view!=0) ? view->getCamera() : 0;
-
-                auto pViewPort = camera->getViewport();
-                if(pViewPort)
-                {
-                    osg::Vec2 size(pViewPort->width(),pViewPort->height());
-                    cameraSize->set(size);
-                }
-            }
-        }
-    }
-private:
-    osg::ref_ptr<osg::Uniform> cameraSize;
-};
-
 /// 根据类型创建渲染状态
 osg::ref_ptr<osg::StateSet> CResourceLod::GetOrCreateStateSet(unsigned unType)
 {
@@ -455,8 +426,6 @@ void CResourceLod::InitSateSet(osg::StateSet* pStateSete,const std::string& sFil
         pStateSete->getOrCreateUniform("LineWidth",osg::Uniform::FLOAT)->set(1.0f);
         pStateSete->getOrCreateUniform("LineStipplePattern",osg::Uniform::INT)->set(0xFFFF);
         pStateSete->getOrCreateUniform("LineStippleFactor",osg::Uniform::INT)->set(1);
-        pStateSete->getOrCreateUniform("cameraSize",osg::Uniform::FLOAT_VEC2);
-        pStateSete->setEventCallback(new ViewPortChanged(pStateSete->getUniform("cameraSize")));
     }
     else if(sFileName == "Pulse.glsl")
     {

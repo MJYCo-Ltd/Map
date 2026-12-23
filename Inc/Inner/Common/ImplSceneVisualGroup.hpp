@@ -7,6 +7,75 @@
 #include <Inner/Common/ImplSceneGroup.hpp>
 #include <Inner/ILoadResource.h>
 #include <osgDB/WriteFile>
+#include <osg/FrameStamp>
+#include <osgUtil/CullVisitor>
+
+// The projector remains the source of truth. Only the derived render state for
+// one camera stage and frame is shared by the group's bound nodes.
+class VisualViewCullCallback final:public osg::NodeCallback
+{
+    struct FrameStates:public osg::Referenced
+    {
+        explicit FrameStates(osg::Camera* camera):projector(camera){}
+        osg::observer_ptr<osg::Camera> projector;
+        std::mutex mutex;
+        std::map<std::pair<osgUtil::RenderStage*,unsigned>,osg::ref_ptr<osg::StateSet>> states;
+    };
+public:
+    VisualViewCullCallback()=default;
+    explicit VisualViewCullCallback(osg::Camera* camera):m_states(new FrameStates(camera)){}
+    VisualViewCullCallback(const VisualViewCullCallback& other,const osg::CopyOp& op):
+        osg::Object(other,op),osg::NodeCallback(other,op),m_states(other.m_states){}
+    META_Object(Map,VisualViewCullCallback)
+
+    void operator()(osg::Node* node,osg::NodeVisitor* visitor) override
+    {
+        auto cull=visitor->asCullVisitor();
+        osg::ref_ptr<osg::Camera> projector;
+        if(!cull || !m_states || !m_states->projector.lock(projector))
+        {
+            traverse(node,visitor);
+            return;
+        }
+        auto camera=cull->getCurrentCamera();
+        if(camera && camera->getStateSet() &&
+           camera->getStateSet()->getDefinePair("VISUAL_CAMERA"))
+        {
+            traverse(node,visitor);
+            return;
+        }
+        auto stage=cull->getCurrentRenderStage();
+        const auto view=stage->getInitialViewMatrix();
+        if(!view)
+        {
+            traverse(node,visitor);
+            return;
+        }
+        const unsigned frame=visitor->getFrameStamp() ?
+            visitor->getFrameStamp()->getFrameNumber() : visitor->getTraversalNumber();
+        osg::ref_ptr<osg::StateSet> state;
+        {
+            std::lock_guard<std::mutex> lock(m_states->mutex);
+            for(auto it=m_states->states.begin();it!=m_states->states.end();)
+                if(it->first.second != frame) it=m_states->states.erase(it);
+                else ++it;
+            auto& current=m_states->states[{stage,frame}];
+            if(!current)
+            {
+                current=new osg::StateSet;
+                const osg::Matrixd transform=osg::Matrixd::inverse(*view)*projector->getViewMatrix();
+                current->addUniform(new osg::Uniform("visualViewFromViewMatrix",osg::Matrixf(transform)),
+                    osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE | osg::StateAttribute::PROTECTED);
+            }
+            state=current;
+        }
+        cull->pushStateSet(state);
+        traverse(node,visitor);
+        cull->popStateSet();
+    }
+private:
+    osg::ref_ptr<FrameStates> m_states;
+};
 
 struct MyCameraPostDrawCallback : public osg::Camera::DrawCallback
 {
@@ -44,11 +113,11 @@ protected:
 
         m_pTexture2D = new osg::Texture2D;
         m_pTexture2D->setTextureSize(1024, 1024);
-        m_pTexture2D->setInternalFormat(GL_DEPTH_COMPONENT);
+        m_pTexture2D->setInternalFormat(GL_DEPTH_COMPONENT32F);
         m_pTexture2D->setSourceFormat(GL_DEPTH_COMPONENT);
         m_pTexture2D->setSourceType(GL_FLOAT);
-        m_pTexture2D->setFilter(osg::Texture2D::MIN_FILTER, osg::Texture2D::LINEAR);
-        m_pTexture2D->setFilter(osg::Texture2D::MAG_FILTER, osg::Texture2D::LINEAR);
+        m_pTexture2D->setFilter(osg::Texture2D::MIN_FILTER, osg::Texture2D::NEAREST);
+        m_pTexture2D->setFilter(osg::Texture2D::MAG_FILTER, osg::Texture2D::NEAREST);
         m_pTexture2D->setWrap(osg::Texture::WRAP_S, osg::Texture::CLAMP_TO_EDGE);
         m_pTexture2D->setWrap(osg::Texture::WRAP_T, osg::Texture::CLAMP_TO_EDGE);
 
@@ -58,6 +127,9 @@ protected:
         m_pCamera->setRenderTargetImplementation(osg::Camera::FRAME_BUFFER_OBJECT);
         m_pCamera->setRenderOrder(osg::Camera::PRE_RENDER);
         m_pCamera->setViewport(0, 0, 1024, 1024);
+        m_pCamera->setClearMask(GL_DEPTH_BUFFER_BIT);
+        m_pCamera->setDrawBuffer(GL_NONE);
+        m_pCamera->setReadBuffer(GL_NONE);
         m_pCamera->attach(osg::Camera::DEPTH_BUFFER, m_pTexture2D.get());
 
 //        osg::Image* pImage = new osg::Image;
@@ -73,6 +145,7 @@ protected:
         m_pFar = new osg::Uniform(osg::Uniform::FLOAT,"fFar");
         m_pNear = new osg::Uniform(osg::Uniform::FLOAT,"fNear");
         m_pVisualOverlay = new osg::StateSet;
+        m_pVisualOverlay->setUserData(new VisualViewCullCallback(m_pCamera.get()));
         m_pVisualOverlay->setTextureAttribute(1,m_pTexture2D.get());
         m_pVisualOverlay->addUniform(m_pTextureProjMatrix.get());
         m_pVisualOverlay->addUniform(m_pTextureViewMatrix.get());
@@ -82,6 +155,12 @@ protected:
         m_pVisualOverlay->addUniform(m_pFar.get());
         m_pVisualOverlay->addUniform(m_pNear.get());
         m_pCamera->getOrCreateStateSet()->setDefine("VISUAL_CAMERA");
+        // A child may display another group's overlay. Each depth pass must
+        // nevertheless encode depth with this camera's own range.
+        m_pCamera->getOrCreateStateSet()->addUniform(m_pNear,
+            osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE | osg::StateAttribute::PROTECTED);
+        m_pCamera->getOrCreateStateSet()->addUniform(m_pFar,
+            osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE | osg::StateAttribute::PROTECTED);
 
         ImplSceneGroup<T>::SetGroupNode(m_pCamera.get());
     }
@@ -180,7 +259,7 @@ protected:
     osg::ref_ptr<osg::Uniform>     m_pFar;
     osg::ref_ptr<osg::Uniform>     m_pNear;
 
-    bool m_bParameterChanged{false};
+    bool m_bParameterChanged{true};
     bool m_bFrameParameterChanged{false};
     double m_frameFovy{45.};
     double m_frameAspect{1.};

@@ -89,6 +89,8 @@ flowchart TD
 
 从 [CPlotMap::PlotLine()](../LoadQmlMap/PlotMap.cpp) 可以跟到两个独立节点。地图层只需要认识 `IMapLine`，线宽、颜色和点集由 `GetDrawLine()` 返回的 `ILine` 管理。
 
+[CSceneLine](../Plot/SceneShape/DrawShape/SceneLine.cpp) 为所有线宽生成相邻顶点，跳过连续重合点。地图线与三维线都使用这套几何和 `Line.glsl`。每个 [QtViewPort](../SceneCore/SceneGraph/QtViewPort.cpp) 在相机裁剪时通过 `InstallCameraUniform` 提供当前视口像素尺寸，避免多个视口覆盖共享状态里的宽高。着色器先裁近面再投影，在屏幕空间按像素扩展线段，对零长度投影和急转角限制扩展范围。虚线按段方向采样，发光按屏幕距离衰减。
+
 1. **创建。** 示例调用 `PlotCreate::Node<IMapLine>(plot, "IMapLine")`。[MapShape 插件](../Plot/MapShape/MapShape.cpp) 创建外层对象，[CMapLine::PrepareDependencies()](../Plot/MapShape/DrawShape/MapLine.cpp) 通过同一场景的工厂请求 `ILine`。绘制依赖缺失时，创建返回空指针。
 2. **绑定。** [ImplMapSceneGeometry](../Inc/Inner/ImplMapSceneGeometry.hpp) 通过 `BindDealPoint(this)` 将自己注册为内部几何的坐标转换器，保存这次登记，并把绘制节点挂到贴地节点下。
 3. **提交。** 业务代码在 `ILine` 上调用 `AddPoint()`、`SetColor()` 和 `SetLineWidth()`，再把外层地图线加入 `IMapLayer`。图层登记返回的 ID 标识这次挂接。
@@ -164,7 +166,8 @@ sequenceDiagram
 
 ### 共享与隔离
 
-- [视域组](../Inc/Inner/Common/ImplSceneVisualGroup.hpp) 独立持有深度纹理、投影与视图矩阵、可见与遮挡颜色及近远平面参数。资源缓存按状态位共享基础 `StateSet`，使用方不得向共享对象写入实例参数。[节点模板](../Inc/Inner/ImplSceneNode.hpp) 在帧开始时确定使用哪个组，按需浅拷贝基础状态并写入该组的纹理单元 1 和 uniform。节点改变光照或透明度时仍使用当前组的参数。普通节点继续共享基础状态，状态位为零时允许没有 `StateSet`。
+- [视域组](../Inc/Inner/Common/ImplSceneVisualGroup.hpp) 独立持有深度纹理、投影与视图矩阵、可见与遮挡颜色及近远平面参数。资源缓存按状态位共享基础 `StateSet`，使用方不得向共享对象写入实例参数。[节点模板](../Inc/Inner/ImplSceneNode.hpp) 在帧开始时确定使用哪个组，按需复制基础状态、隔离用户数据，写入该组的纹理单元 1 和 uniform。节点改变光照或透明度时仍使用当前组的参数。普通节点继续共享基础状态，状态位为零时允许没有 `StateSet`。
+- 视域组的深度相机在 `PRE_RENDER` 阶段使用本组的近远平面写入线性深度，即使遮挡物同时属于其他组也保持该组的投影。`Visual.glsl` 以最近邻采样 32 位浮点深度，按投影纹素和接收面斜率补偿差异。当前显示相机到视域相机的变换先用双精度合成，再上传到 GPU，避免在地心坐标下用单精度先平移数百万米再相减。变换由组在同帧、同一渲染阶段的绑定节点间共享，解绑只撤销自身的裁剪回调。视锥内默认可见为绿、遮挡为红，保留材质亮度与透明度，视锥外保留原色。
 - 同一节点可加入多个视域组。着色器使用最后加入的组，移除该组后恢复上一个仍绑定的组。移除非当前组不改变当前显示。最后一个组解除绑定或销毁后，节点在下一帧恢复原有状态，保留图层挂接和点选。公共节点的 `StateSet()` 查询包含当前请求的视域位，独立请求的状态位不因解绑而丢失。
 - [几何节点](../Inc/Inner/ImplSceneGeometry.hpp) 将点集和同一批转换登记交给渲染线程，解锁后调用 `DealPoint::Conversion()`。顶点、法线和多面体顶面使用同一批点。
 - 通过 `ICommonSceneNode::GetOrCreateAbility()` 获取闪烁或平整能力。组合请求创建并复用全部受支持的能力，返回数值最小的一项。没有支持项时返回空。`RemoveAbility()` 按位移除，至少移除一项才返回 `true`。对象由节点持有，返回指针供借用，调用方须在移除能力或退役节点前结束使用。移除后可在同一帧重新创建，旧对象由帧入口或退役流程释放。
@@ -197,6 +200,8 @@ sequenceDiagram
 - [CMapLayer](../Plot/Map/MapLayer.cpp) 在挂接成功后向 [ImplMapSceneNode](../Inc/Inner/ImplMapSceneNode.hpp) 提交该次挂接的弱引用。节点在渲染帧内合并仍有效的请求，按当前快照刷新地形回调、地平线裁剪和坐标或几何。移除、清空或销毁图层会撤销对应请求，不影响同一节点在其他图层的有效挂接。原地重复添加不重新排队。
 - 位置变换和覆盖网格只在帧中更新。[覆盖图](../Plot/MapShape/DrawShape/MapCoverImage.cpp) 显式设置端点颜色且 `dMin`、`dMax` 有限、`dMin < dMax` 时按数值插值，未配置时沿用原分段色带。
 - 标绘、坐标转换和卫星显示读取同一场景的快照。卫星复用已有二维位置、轨道和三维模型，整星显隐同时约束两种显示。
+- [卫星轨道](../Plot/SatelliteShow/SatelliteShow.cpp) 的全天显示和分段显示都由 `BuildOrbitLine` 生成三维折线。直接连接间隔较大的采样点会产生弦误差，多圈错开叠加时会形成周期性的宽窄变化。绘制时按相邻历元的实际秒差、位置和速度做三次 Hermite 插值，根据曲率变化控制细分。保留全部选中采样点和不同圈次的真实偏移，卫星定位和二维地轨沿用原数据。
+- 每个区间最多细分成 64 段，每次生成折线最多补 65,536 个点。非递增时间、位置重合、速度缺失或不适合插值的区间直接连接原始点。零时长清空三维显示，重新指定时段可恢复轨迹。分段选择仍按原有首个时间步长计算，调用方应提供等间隔数据以准确截取时段。
 
 ### 视点与输入
 
@@ -228,6 +233,7 @@ sequenceDiagram
 - 节点插件应返回归当前场景所有的新实例。工厂检查场景、重复登记、OSG 接口是否属于同一完整对象，并在初始化后确认节点寿命、所属线程和实际根节点。登记成功后才能对外返回或按 ID 查找。本场景非法新实例走退役清理，其他场景和已登记对象仍归原持有者管理。
 - [节点创建模板](../Inc/Plot/NodeCreate.h) 对节点和组的实际接口做类型检查，创建失败返回空指针。地图点、线、多边形和三维多边形通过 [地图几何模板](../Inc/Inner/ImplMapSceneGeometry.hpp) 在登记前检查同一场景的绘制依赖，初始化时直接绑定已检查的对象。缺少依赖时工厂不发布外层节点，调用方可在插件恢复后重新创建。已登记的内部节点由场景工厂管理，调用方无需释放。
 - 三维地图需要有效的 `IEllipsoidSensor`。缺少它时，首次创建三维场景失败，切换中的场景则保留原图。卫星在登记前检查绘制、定位和组装结果，失败不保留新建的卫星图层。背景缺失时相机照常清除颜色和深度，单个行星缺少绘制依赖只跳过该行星。
+- [行星模型](../Plot/SpaceBackGround/Solar/PlanetModel.cpp) 由父节点定位。屏幕尺寸低于 20 像素时使用局部原点的单个星点，达到阈值后使用椭球。行星相机有独立的近远裁剪面，点和球统一继承 `DONT_WRIT_DEPTH`，避免背景深度挡住后画的地球。[QtFBOWindow](../SceneCore/Window/QtFBOWindow.cpp) 在桌面兼容上下文初始化点精灵，核心模式和 OpenGL ES 不调用旧式 `GL_POINT_SPRITE` 开关。
 - `ExternShape` 的圆、圆弧、矩形、扩展线、地标和示例标签缺少必需节点时，节点访问器返回空指针，设置操作可安全调用，编辑失败返回 `false`。地标图片可选，图片插件恢复后可在原地标上重试，位置和文字保持不变。两个示例只为可用的内容申请绘制图层，跳过不可用的独立图形。[QML 示例](../LoadQmlMap/PlotMap.cpp) 通过 `SDK_CONFIG *= OSG` 使用 `Path.pri` 的依赖路径。`ClearLayer()` 依据原地图、图层和节点身份，只移除本对象添加的内容，保留图层及其他对象的绘制。重复清空或同名图层替换均安全。
 - `SelecteTool()` 在新工具初始化成功后才替换当前工具。缺少库、缺少导出、工厂返回空或初始化失败时，当前 ID 和事件处理器保持不变。替换、取消与关闭时先让旧拾取回调失效，再从视图解绑。取消前排队、取消后才送达的结果会被丢弃。
 - 工具插件按 [IToolBase.h](../Tool/IToolBase.h) 实现三参数 `CreateTool(ISceneGraph*, CToolSelector*, const std::string&)`，返回 `IToolBase*`。旧二参数插件须重新编译。Analysis、Measure 和独立工程 Sound 的工厂仍返回空指针，未启用新工具功能。

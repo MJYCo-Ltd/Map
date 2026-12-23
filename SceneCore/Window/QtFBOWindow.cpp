@@ -240,6 +240,8 @@ bool QtFBOWindow::makeCurrentImplementation()
     }
     if(!m_bInitFBO)
     {
+        const auto context = QOpenGLContext::currentContext();
+        ConfigurePointSpriteState(_state,context);
         InitFBO();
     }
 
@@ -248,6 +250,18 @@ bool QtFBOWindow::makeCurrentImplementation()
     m_pRenderFbo->bind();
 
     return(true);
+}
+
+void QtFBOWindow::ConfigurePointSpriteState(osg::State* state,QOpenGLContext* context)
+{
+    if(!state || !context) return;
+    const auto profile = context->format().profile();
+    const bool pointSpriteSupported = !context->isOpenGLES() &&
+        profile != QSurfaceFormat::CoreProfile;
+    state->setModeValidity(GL_POINT_SPRITE,pointSpriteSupported);
+    state->dirtyAllModes();
+    if(pointSpriteSupported && QOpenGLContext::currentContext() == context)
+        context->functions()->glEnable(GL_POINT_SPRITE);
 }
 
 /// 释放设备上下文

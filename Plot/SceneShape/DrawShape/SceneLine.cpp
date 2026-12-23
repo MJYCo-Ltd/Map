@@ -24,29 +24,24 @@ void CSceneLine::UpdateShape()
 
         /// 更新上一个顶点和下一个顶点的值
         int nSize = m_pVertexArray->size();
-        if(nSize > 1 && m_frameProperties.m_nLineWidth > 1)
+        // 1px 同样走屏幕空间扩展；邻接属性必须与每一帧的顶点数一致。
         {
             m_pPreviousPoints->resize(nSize);
             m_pNextPoints->resize(nSize);
 
+            int previous=0;
             for(int i=0;i<nSize;++i)
             {
-                if(0 == i)
-                {
-                    m_pPreviousPoints->at(0).set(m_pVertexArray->at(0));
-                    m_pNextPoints->at(0).set(m_pVertexArray->at(0));
-                }
-                else if((nSize-1)==i)
-                {
-                    m_pPreviousPoints->at(i).set(m_pVertexArray->at(i-1));
-                    m_pNextPoints->at(i-1).set(m_pVertexArray->at(i));
-                    m_pNextPoints->at(i).set(m_pVertexArray->at(i));
-                }
-                else
-                {
-                    m_pPreviousPoints->at(i).set(m_pVertexArray->at(i-1));
-                    m_pNextPoints->at(i-1).set(m_pVertexArray->at(i));
-                }
+                if(i > 0 && m_pVertexArray->at(i) != m_pVertexArray->at(i-1))
+                    previous=i-1;
+                m_pPreviousPoints->at(i)=m_pVertexArray->at(previous);
+            }
+            int next=nSize-1;
+            for(int i=nSize-1;i>=0;--i)
+            {
+                if(i+1 < nSize && m_pVertexArray->at(i) != m_pVertexArray->at(i+1))
+                    next=i+1;
+                m_pNextPoints->at(i)=m_pVertexArray->at(next);
             }
 
             m_pPreviousPoints->dirty();
